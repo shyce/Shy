@@ -183,7 +183,7 @@ local function Keeper()
 end
 
 local function MenuWords(drawer)
-	return drawer and "The menu tucks under the guide until you point at it." or "The menu stays out under the minimap."
+	return drawer and "The menu tucks away under your quests. Click the handle to open it." or "The menu stays open under your quests."
 end
 local function BagWords(keeper, where, drawer)
 	if where == "screen" then
@@ -887,7 +887,7 @@ local function Suited(plan)
 	end
 	local style = build and SUITED[build.role]
 	-- The healer layout needs a wide screen.
-	if style == "healer" and not ns.Console.Fits(style, UIParent:GetWidth(), UIParent:GetHeight()) then style = "healerside" end
+	if style == "healer" and not ns.T:LayoutFits(style) then style = "healerside" end
 	return style and ns.Console.STYLES[style] and style or nil
 end
 O.Suited = Suited
@@ -962,7 +962,7 @@ S.Step({
 		local suited
 		if ns.char.style == nil then suited = Suited(plan) end
 		local base = ns.Layout.Style()
-		if ns.char.style == nil and not ns.Console.Fits(base, UIParent:GetWidth(), UIParent:GetHeight()) then base = ns.Console.SHORT end
+		if ns.char.style == nil and not ns.T:LayoutFits(base) then base = ns.Console.SHORT end
 		plan.screen = { on = not custom and ns.Layout.IsActive() == true, custom = custom, named = named, size = ns.Layout.Size(), style = suited or base,
 			base = base, suited = suited, had = Had(), drawer = ns.T.db.menuDrawer ~= false, gryphons = ns.Gryphons(),
 			bags = keeper and keeper:BagButtons() or nil, own = OwnNow(),

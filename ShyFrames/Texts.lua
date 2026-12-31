@@ -39,6 +39,7 @@ function T.InkName(fs, unit, game)
 	if fs.shyInk == ink then return end
 	fs.shyInk = ink
 	fs:SetTextColor(ink[1], ink[2], ink[3])
+	if fs.shyBelow then fs.shyBelow:SetTextColor(ink[1], ink[2], ink[3]) end   -- the surname (Plate:Below)
 end
 
 -- Cut names cached by limit, group and name in nested tables, so a lookup builds no key. A cut builds a dozen strings.
@@ -79,9 +80,21 @@ local function SayFormatted(fs, ...)
 	fs.shySaid = nil
 	fs:SetFormattedText(...)
 end
+T.SayFormatted = SayFormatted
 
--- limit: letters before the name is shortened (T.NameText), nil for the whole name. `first`: the first name alone, for a
--- narrow frame. `whole`: the name as the game writes it, cut by its box.
+-- Sets the names a cell can show: `whole`, and `short` for when that doesn't fit (nil: there's no shorter one).
+-- given, surname: the parts of `whole`, nil if it has no surname. Plate:FitCell picks one and its font size. The text is
+-- only written when the names change, so a pick stays.
+local function Offer(fs, whole, short, tail, given, surname)
+	fs.shyGiven, fs.shyLast = given, surname
+	if fs.shyWhole == whole and fs.shyShort == short and fs.shySaid ~= nil then return end
+	fs.shyWhole, fs.shyShort, fs.shyTail = whole, short, tail
+	Say(fs, whole)
+end
+
+-- limit: letters before the name is shortened (T.NameText), nil for the whole name. `first`: a cell of a group, whose
+-- name is fitted to its width (Offer). "cell": a raid's, which only shows the first name. `whole`: the name as the game
+-- writes it, cut by its box.
 function T.WriteName(fs, unit, limit, first, whole)
 	T.InkName(fs, unit, whole)
 	if whole then
@@ -94,22 +107,30 @@ function T.WriteName(fs, unit, limit, first, whole)
 		if secret then
 			local both = Secret(surname) or (surname ~= nil and surname ~= "")
 			if both then SayFormatted(fs, "%s" .. SEPARATOR .. "%s", name, surname) else SayFormatted(fs, "%s", name) end
-		elseif surname and surname ~= "" then
-			Say(fs, (name or "") .. SEPARATOR .. surname)
 		else
-			Say(fs, name or "")
+			local said = surname and surname ~= "" and (name or "") .. SEPARATOR .. surname or name or ""
+			if first then
+				local all, short, tail, given, last = Units.CellNames(unit)
+				if said ~= all then short, given, last = nil, nil, nil end
+				Offer(fs, said, short, tail, given, last)
+			else
+				Say(fs, said)
+			end
+			return
 		end
+		fs.shyWhole = nil
 		return
 	end
 	if first then
-		local given = UnitName(unit)
-		-- shyWhole: the name before Plate:CutName, nil while it is secret.
-		if Secret(given) then
-			fs.shyWhole = nil
-			SayFormatted(fs, "%s", given)
+		local all, short, tail, given, last = Units.CellNames(unit)
+		if all then
+			if first == "cell" then all, short, given, last = short or all, nil, nil, nil end
+			Offer(fs, all, short, tail, given, last)
 		else
-			fs.shyWhole = given and Units.Sub(given, 1, limit) or ""
-			Say(fs, fs.shyWhole)
+			-- shyWhole is nil while the name is secret: it can't be measured or cut.
+			local given = UnitName(unit)
+			fs.shyWhole = nil
+			if Secret(given) then SayFormatted(fs, "%s", given) else Say(fs, given or "") end
 		end
 		return
 	end
@@ -508,14 +529,13 @@ function T.WriteSample(name, segs, s, limit, short, mode, cell, opts)
 		name.shyInk = T.INK
 		name:SetTextColor(T.INK[1], T.INK[2], T.INK[3])
 	end
-	name.shyWhole = Units.Sub(s.name, 1, limit)
-	Say(name, name.shyWhole)
+	T.WriteSampleName(name, s, limit)
 	T.WriteSampleHealth(segs, s, short, mode, cell, opts)
 end
 
+-- limit: the most letters, nil in a cell whose name is fitted to its width.
 function T.WriteSampleName(name, s, limit)
-	name.shyWhole = Units.Sub(s.name, 1, limit)
-	Say(name, name.shyWhole)
+	if limit then Say(name, Units.Sub(s.name, 1, limit)) else Offer(name, s.name, nil) end
 end
 
 function T.WriteSampleHealth(segs, s, short, mode, cell, opts)

@@ -7,7 +7,7 @@ local Shy = Shy
 local Keys = Shy.Keys
 local Base, EMPTY, GRID, HOT = ns.Base, ns.EMPTY, ns.GRID, ns.HOT
 local Hot, PAGES, Pressable, Scheme = ns.Hot, ns.PAGES, ns.Pressable, ns.Scheme
-local Slots, watched = ns.Slots, ns.watched
+local Holds, OnPad, Slots, watched = ns.Holds, ns.OnPad, ns.Slots, ns.watched
 
 ---------------------------------------------------------------------------
 -- Seldom-pressed abilities
@@ -68,19 +68,42 @@ local function Holder(key, job, opts, made, surface)
 	return state
 end
 
+-- Whether the player moved a button with this job's spell after the setup. It stays there, so the job gets no key. That's
+-- also so while it's removed because another key casts the spell, since it comes back to that button.
+-- pad: look on the gamepad's buttons, not the keyboard's.
+local function Settled(job, before, pad)
+	for from, held in pairs(before and before.slots or EMPTY) do
+		local home = held and held[1] == "spell" and held[4]
+		if home and OnPad(home) == pad and (before.homes[home] == from and Holds(home, held) or held[3] == true and not GetActionInfo(home)) then
+			local name = C_Spell.GetSpellName(held[2])
+			for _, spell in ipairs(type(job.spell) == "table" and job.spell or { job.spell }) do
+				if name and C_Spell.GetSpellName(spell) == name then return true end
+			end
+		end
+	end
+	return false
+end
+
 -- Returns the jobs with a key for each seldom-pressed one. The jobs passed in aren't changed.
+-- One without a key has settled = true if the player has the spell on a button they moved: see Settled.
 -- record: save the chosen keys in `before`. Only true when your keys are really being set up.
 local function Spots(jobs, build, opts, made, before, record, surface)
 	if not jobs.spot then return jobs end
+	local saved = before
 	if before and surface then before = surface.Book(before) end
 	local list = surface and surface.spots or HOT.spots
 	local Press, Held = surface and surface.Pressable or Pressable, surface and surface.Slots or Slots
 	local kept = before and before.spots or {}
 	local pinned = before and before.pinned or EMPTY
-	local used, want = {}, {}
+	local used, want, settled = {}, {}, {}
 	for i, job in ipairs(jobs) do
 		if job.key then used[job.key] = true end
-		if job.spot and Keys.Ever(job, opts, build) then want[#want + 1] = job end
+		-- One that has a key already keeps it.
+		if job.spot and not kept[job.name] and Settled(job, saved, surface ~= nil) then
+			settled[job] = true
+		elseif job.spot and Keys.Ever(job, opts, build) then
+			want[#want + 1] = job
+		end
 		if i % 4 == 0 then
 			if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
 		end
@@ -146,7 +169,7 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 		if job.spot then
 			local copy = {}
 			for field, value in pairs(job) do copy[field] = value end
-			copy.key, copy.asdf, copy.spot = chosen[job], chosen[job], nil
+			copy.key, copy.asdf, copy.spot, copy.settled = chosen[job], chosen[job], nil, settled[job]
 			out[#out + 1] = copy
 		else
 			out[#out + 1] = job

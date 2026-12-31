@@ -44,6 +44,8 @@
 --   Shy.Notices.Voice(id, {                 -- the same id again updates it. nil removes it.
 --       priority = 10,                      -- the highest one is shown (your level's is 0)
 --       hold = 3,                           -- removes it after this many seconds
+--       seen = true,                        -- counts `hold` only while the voice is visible. If a higher one covers it,
+--                                           -- it waits, then shows for the whole `hold`.
 --       -- The circle. One of these:
 --       seat = function(frame, over) end,   -- draws your own. Runs once. `frame` is shown while this voice is.
 --                                           -- `over` is above the ring, for something on the edge.
@@ -144,7 +146,8 @@ local CROSS, CROSS_GLYPH = 16, 8
 local notices, order = {}, {}
 local parts = false          -- see Parts
 -- box: the whole head. strip: the plate and everything on it. plaque: its background, on `housing`. medal: the circle.
-local box, housing, plaque, strip, medal
+-- span: the area of the circle and the plate, for the outline in Edit Mode. The box has the plate's full width.
+local box, housing, plaque, strip, medal, span
 local cells = {}             -- id -> a notice's button
 local voices = {}            -- id -> def
 local speaking               -- the id of the voice that's shown
@@ -623,6 +626,18 @@ end
 
 local function Rests() return Shy.core.db.headRest ~= false end
 
+-- Whether the current voice is a `seen` one whose `hold` hasn't started.
+local function Unseen()
+	local def = speaking and voices[speaking]
+	return def ~= nil and def.seen == true and def.hold ~= nil and def.untilAt == nil
+end
+
+-- Starts the `hold` of a `seen` voice once it's visible: no headline over it, and the UI neither hidden nor faded out.
+local function Begin()
+	if not Unseen() or headline or not box or not box:IsVisible() or UIParent:GetAlpha() < 0.5 then return end
+	voices[speaking].untilAt = GetTime() + voices[speaking].hold
+end
+
 -- Shows the current voice, if it changed.
 local function Speak(force)
 	if not medal then return end
@@ -632,6 +647,9 @@ local function Speak(force)
 		if id ~= speaking then
 			BUSY.state = nil
 			BUSY.Put(0, 0, GetTime())
+			-- A `seen` voice that gets covered starts its `hold` again when it's back.
+			local covered = speaking and voices[speaking]
+			if covered and covered.seen then covered.untilAt = nil end
 		end
 		speaking = id
 		beat.Stir()
@@ -648,6 +666,7 @@ local function Speak(force)
 		end
 		if box and not Rests() then HUD.Update(box) end
 		if Lay then Lay() end
+		Begin()
 	end
 end
 
@@ -1092,6 +1111,7 @@ local function Tick(elapsed)
 		if Current() ~= speaking then
 			Speak()
 		else
+			Begin()
 			local def = speaking and voices[speaking]
 			-- Call the voice's functions, and lay the plate out again only if the text changed.
 			if def and not headline and (type(def.title) == "function" or type(def.under) == "function") then
@@ -1147,6 +1167,7 @@ local function Run(elapsed)
 	for _, def in pairs(voices) do
 		if def.untilAt and def.untilAt < soonest then soonest = def.untilAt end
 	end
+	if Unseen() and beat.due < soonest then soonest = beat.due end
 	if Polled() then
 		local read = Shy.Moving() and beat.due or beat.due - EVERY + RESTING
 		if read < soonest then soonest = read end
@@ -1590,6 +1611,7 @@ local function Build()
 		point = { "TOP", "TOP", 0, -4 }, group = "screen",
 		host = true,
 		shown = Wanted,
+		extent = function() return span end,
 		grip = false,
 		-- foot, crown: from the box's top to the plate's bottom and top, where the drawer is attached. hangs: what goes first
 		-- in the drawer.
@@ -1643,6 +1665,10 @@ local function Build()
 	Mouse(strip)
 	medal = Medal()
 	medal:SetPoint("CENTER", strip, "LEFT", 0, 0)
+	span = CreateFrame("Frame", nil, box)
+	span:SetPoint("TOPLEFT", medal, "TOPLEFT")
+	span:SetPoint("BOTTOMLEFT", medal, "BOTTOMLEFT")
+	span:SetPoint("RIGHT", strip, "RIGHT")
 	medal:SetFrameLevel(strip:GetFrameLevel() + 6)
 	Mouse(medal)
 	beat.driver = Shy.Driver(strip, "notices: the head's frame", Run)
@@ -1777,7 +1803,7 @@ end
 
 function N.Voice(id, def)
 	if def then
-		if def.hold then def.untilAt = GetTime() + def.hold end
+		if def.hold then def.untilAt = not def.seen and GetTime() + def.hold or nil end
 		voices[id] = def
 	else
 		voices[id] = nil
@@ -1788,6 +1814,7 @@ function N.Voice(id, def)
 	if id == speaking and def then
 		Fill(medal, id, def)
 		Lay()
+		Begin()
 		return
 	end
 	Speak()

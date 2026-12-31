@@ -28,10 +28,11 @@ ns.Keys = K
 
 local SHOW = "#showtooltip"
 local FRIEND, Grows = Shy.Keys.FRIEND, Shy.Keys.Grows
--- A form with nothing for a key casts nothing there ("[stance:...] ;"). So a key never shifts you out of a form
--- by casting a caster's spell.
+-- In a form with nothing for a key, the key never casts a caster's spell, because that would shift you out. But a macro
+-- that finds no spell shows a red question mark. So it ends on an ability of another form: the game shows its icon, dimmed,
+-- and refuses to cast it. Where only a caster's spell is left, "/stopmacro" comes first, and the icon is still that spell's.
 local BEAR, CAT_STANCE = "[stance:{9634|5487}]", "[stance:{768}]"
-local MARK_FORMS = "/cast " .. BEAR .. " {99}; [stance:{768},known:{1822}] {1822}; " .. CAT_STANCE .. " ; "
+local MARK_FORMS = "/cast " .. BEAR .. " {99}; [stance:{768},known:{1822}] {1822}; " .. CAT_STANCE .. " {99}; "
 
 -- Restoration heals first, so its three heals take the three attack keys. A bear's keys stay the same as everyone's.
 local RENEW = { name = "Renew", role = "renew", what = "Rejuvenation. Demoralizing Roar as a bear, Rake as a cat",
@@ -43,11 +44,18 @@ local BIG = { name = "Big Heal", what = "Healing Touch, Wrath until 12. Maul as 
 local HEAL = { name = "Heal", role = "heal", what = "Regrowth, Healing Touch until 12. As a bear it shifts you out to heal",
 	SHOW, Grows(8936, 5185) }
 local MARK = { name = "Mark", what = "Moonfire. Swipe as a bear, Ferocious Bite as a cat",
-	SHOW, "/cast " .. BEAR .. " {779}; [stance:{768},known:{1328618}] {1328618}; " .. CAT_STANCE .. " {1079}; {8921}" }
+	SHOW, "/stopmacro [stance:{9634|5487},noknown:{779}]",   -- a bear before Swipe
+	"/cast [stance:{9634|5487},known:{779}] {779}; [stance:{768},known:{1328618}] {1328618}; " .. CAT_STANCE .. " {1079}; {8921}" }
 local WRATH = { name = "Wrath", what = "Wrath", SHOW, "/cast {5176}" }
 local WILD_GROWTH = { name = "Wild Growth", what = "Wild Growth", SHOW, "/cast " .. FRIEND .. " {408120}" }
-local HURRICANE = { name = "Hurricane", what = "Hurricane", SHOW, "/cast " .. BEAR .. " ; " .. CAT_STANCE .. " ; {16914}" }
-local SWARM = { name = "Insect Swarm", what = "Insect Swarm", SHOW, "/cast " .. BEAR .. " ; " .. CAT_STANCE .. " ; {5570}" }
+local HURRICANE = { name = "Hurricane", what = "Hurricane", SHOW .. " {16914}", "/cast " .. BEAR .. " ; " .. CAT_STANCE .. " ; {16914}" }
+local SWARM = { name = "Insect Swarm", what = "Insect Swarm", SHOW .. " {5570}", "/cast " .. BEAR .. " ; " .. CAT_STANCE .. " ; {5570}" }
+-- Bears and feral PvP have Feral Charge from 20, before Dash. The other builds have it after Dash or never. The macros check
+-- some spells by ID, because names would make them too long.
+local LEAP = { name = "Move", what = "Travel Form, Aquatic Form in water. Feral Charge as a bear. Dash as a cat, Feral Charge in a fight",
+	SHOW, "/stopmacro [stance:{9634|5487},noknown:1238122]",
+	"/cast [stance:{768},combat,known:1238122][stance:{9634|5487},known:1238122] {1238122}; [stance:{768},known:{1850}] {1850}; "
+		.. CAT_STANCE .. " {1238122}; [noswimming,known:783] {783}; {1066}" }
 local GRASP = { name = "Escape", role = "escape", what = "Nature's Grasp once Barkskin has Mouse 4 (44)", SHOW, "/cast [known:{22812}] {16689}" }
 
 local JOBS = {
@@ -57,15 +65,15 @@ local JOBS = {
 		by = { resto = BIG } },
 	{ name = "Heavy", key = "E", asdf = "E", what = "Starfire. Lacerate as a bear, Shred as a cat (Ravage from Prowl)",
 		SHOW, "/cast [stance:{768},stealth,known:{6785}] {6785}; " .. CAT_STANCE .. " {5221}; [stance:{9634|5487},known:{1328617}] {1328617}; "
-			.. BEAR .. " ; [known:{2912}] {2912}", by = { resto = HEAL } },
+			.. BEAR .. " {5221}; [known:{2912}] {2912}", by = { resto = HEAL } },
 	{ name = "Mark", key = "Q", asdf = "Q", what = "Moonfire. Demoralizing Roar as a bear, Rake as a cat",
 		SHOW, MARK_FORMS .. "{8921}", by = { resto = RENEW } },
 	-- A cat's Rip sits here until Ferocious Bite comes at 24.
-	{ name = "Tear", key = "T", asdf = "T", what = "Swipe as a bear. Ferocious Bite as a cat, Rip until 24",
-		SHOW, "/cast " .. BEAR .. " {779}; [stance:{768},known:{1328618}] {1328618}; " .. CAT_STANCE .. " {1079}",
+	{ name = "Tear", key = "T", asdf = "T", what = "Swipe as a bear. Ferocious Bite as a cat, Rip until 24. Hurricane out of a form, from 40",
+		SHOW, "/cast " .. BEAR .. " {779}; [stance:{768},known:{1328618}] {1328618}; " .. CAT_STANCE .. " {1079}; [known:{16914}] {16914}; {779}",
 		by = { resto = MARK, balance = HURRICANE } },
 	{ name = "Gore", key = "G", asdf = "W", what = "Rip as a cat, once Ferocious Bite has T. Primal Bite as a bear",
-		SHOW, "/cast [stance:{768},known:{1328618}] {1079}; [stance:{9634|5487},known:{407995}] {407995}",
+		SHOW, "/cast [stance:{768},known:{1328618}] {1079}; [stance:{9634|5487},known:{407995}] {407995}; [known:{1328618}] {1079}",
 		by = { resto = WILD_GROWTH, balance = SWARM } },
 	-- A cat presses Prowl before every pull, so it gets an easy key. A bear's Growl goes to your mouseover first, so a
 	-- tank can pick up what breaks off.
@@ -74,10 +82,11 @@ local JOBS = {
 	{ name = "Heal", role = "heal", key = "V", asdf = "V", what = "Regrowth, Healing Touch until 12. In a form it shifts you out to heal",
 		SHOW, Grows(8936, 5185), by = { resto = WRATH } },
 	{ name = "Vigor", key = "X", asdf = "X", what = "Innervate. Enrage as a bear, Tiger's Fury as a cat",
-		SHOW, "/cast " .. BEAR .. " {5229}; [stance:{768},known:{5217}] {5217}; " .. CAT_STANCE .. " ; [known:{29166}] {29166}" },
+		SHOW, "/cast " .. BEAR .. " {5229}; [stance:{768},known:{5217}] {5217}; [nostance:{768},known:{29166}] {29166}; {5229}" },
 	{ name = "Move", key = "C", asdf = "C", what = "Travel Form, Aquatic Form in water. Feral Charge as a bear. Dash as a cat (its leap in a fight once you have it)",
-		SHOW, "/cast [stance:{768},combat,known:{1238122}] {1238122}; " .. CAT_STANCE .. " {1850}; [stance:{9634|5487},known:{1238122}] {1238122}; "
-			.. BEAR .. " ; [swimming] {1066}; {783}" },
+		SHOW, "/stopmacro [stance:{9634|5487},noknown:1238122][stance:{768},noknown:{1850}]",
+		"/cast [stance:{768},combat,known:1238122][stance:{9634|5487},known:1238122] {1238122}; [stance:{768},known:{1850}] {1850}; "
+			.. "[noswimming,known:783] {783}; {1066}", by = { bear = LEAP, feralpvp = LEAP } },
 	{ name = "Wild", key = "SHIFT-4", asdf = "SHIFT-4", stay = true, what = "Mark of the Wild",
 		SHOW, "/cast " .. FRIEND .. " {1126}" },
 	{ name = "Thorns", key = "SHIFT-5", asdf = "SHIFT-5", stay = true, what = "Thorns",
@@ -87,7 +96,7 @@ local JOBS = {
 	{ name = "Guard", key = "BUTTON4", asdf = "BUTTON4", what = "Barkskin (Nature's Grasp until 44). Frenzied Regeneration as a bear from 36",
 		SHOW, "/cast [stance:{9634|5487},known:{22842}] {22842}; [known:{22812}] {22812}; {16689}" },
 	{ name = "Stop", role = "stop", key = "F", asdf = "G", what = "Hibernate. Bash as a bear. As a cat it makes you a bear, so press it twice",
-		SHOW, "/cast [stance:{768},known:{9634}] {9634}; " .. CAT_STANCE .. " {5487}; " .. BEAR .. " {5211}; {2637}" },
+		SHOW, "/cast [stance:{768},known:{9634}] {9634}; " .. CAT_STANCE .. " {5487}; " .. BEAR .. " {5211}; [known:{2637}] {2637}; {5211}" },
 	{ name = "Swiftness", key = "SHIFT-BUTTON4", asdf = "SHIFT-BUTTON4", stay = true, what = "Nature's Swiftness",
 		SHOW, "/cast {17116}" },
 	{ name = "Tranquility", key = "SHIFT-BUTTON5", asdf = "SHIFT-BUTTON5", stay = true, what = "Tranquility",
@@ -98,7 +107,7 @@ local JOBS = {
 	{ name = "Raise", role = "raise", key = "5", asdf = "5", stay = true, spare = "MULTIACTIONBAR4BUTTON5", what = "Revive, or Rebirth in a fight, on the dead friend under your mouse or your target, or the one you click next",
 		"#showtooltip {20484}", "/cast [combat,@mouseover,help,dead][combat,help,dead][combat,@none] {20484}; " .. Shy.Keys.DEAD .. " {437138}" },
 	-- stay keeps the between-fight heals off easy keys. Pressed in a form, they'd shift you out.
-	{ name = "Faerie Fire", key = "SHIFT-Q", asdf = "SHIFT-Q", stay = true, what = "Faerie Fire (in any form)",
+	{ name = "Faerie Fire", key = "SHIFT-Q", asdf = "SHIFT-Q", stay = true, what = "Faerie Fire. It works as a bear and as a cat too",
 		SHOW, "/cast {770}" },
 	{ name = "Shifting Power", key = "SHIFT-E", asdf = "SHIFT-E", what = "Shifting Power: Energy for a cat",
 		SHOW, "/cast {1322605}" },
@@ -113,10 +122,10 @@ local JOBS = {
 	{ name = "Uncurse", role = "uncurse", key = "SHIFT-G", asdf = "SHIFT-W", stay = true, what = "Remove Curse",
 		SHOW, "/cast " .. FRIEND .. " {2782}" },
 	{ name = "Escape", role = "escape", key = "B", asdf = "B", what = "Cower as a cat. Nature's Grasp once Barkskin has Mouse 4 (44)",
-		SHOW, "/cast [stance:{768},known:{8998}] {8998}; [known:{22812}] {16689}", by = { bear = GRASP, balance = GRASP, resto = GRASP } },
+		SHOW, "/cast [stance:{768},known:{8998}] {8998}; [known:{22812}] {16689}; {8998}", by = { bear = GRASP, balance = GRASP, resto = GRASP } },
 	-- A cure drops your form, and Shift + D strafes with Shift held. So in a form it does nothing.
 	{ name = "Poison", key = "SHIFT-D", asdf = "SHIFT-D", stay = true, what = "Abolish Poison, out of a form. Cure Poison until 26",
-		SHOW, (Grows(2893, 8946):gsub("%[", "[noform,")) },
+		SHOW, "/stopmacro [form]", Grows(2893, 8946) },
 }
 Shy.Keys.People(JOBS)   -- racials, on Shift + 1 and 2
 Shy.Keys.Carried(JOBS, { drink = true, stone = true, potion = Shy.Keys.MANA })

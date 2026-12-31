@@ -13,6 +13,8 @@
 -- A tucked-away row is hidden so the game stops laying it out.
 -- The game can make the buff rows' height secret in combat. A status bar still accepts it, so the debuffs are
 -- anchored to one. The windows and movers use sizes worked out here, so their positions stay readable.
+-- Where a layout has written places for both windows, the debuffs stay at theirs and move down only for buff rows that
+-- don't fit the buffs' room (Sinks).
 -- Exports S.End, S.Side, S.OnSide, S.Beyond, S.Place, S.Fold, S.Lines, S.Shape, S.Seat and S.After for what sits
 -- past the buffs, and S.Under, S.Apply, S.Start.
 
@@ -131,6 +133,8 @@ local set = setmetatable({}, { __mode = "k" })   -- frame -> the width Refit gav
 local planning = false           -- true while HUD.Made runs: the size it sets isn't a size you picked
 local depth                      -- a status bar as tall as the buff rows, which places the debuffs
 local apart                      -- the gap bar below it, just above the debuffs (no gap under an empty row)
+local cap                        -- a status bar as tall as the buff rows, but at most as the ones that fit their room
+local sinking = false            -- Sinks() at the last Hang
 -- Each row. key: its saved "tucked away" flag. out: 1 out, 0 tucked. Start adds the window (box), veil, lay, handle
 -- (pull) and mover's frame (area).
 local parts = {
@@ -150,6 +154,17 @@ end
 
 local function Look()
 	return LOOKS[T.db.look] and T.db.look or "run"
+end
+
+local function Slot(shape)
+	return shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
+end
+
+-- The height of a line of requests, in row units. At a written place that grows up (HUD.Fix) it's an icon and its gap, so
+-- the window is as tall as the icons in it. Elsewhere it's a line of the buffs.
+local function AskRow(L)
+	local shape = SHAPES[Look()]
+	return rbox and rbox.fixed and rbox.fixed[4] and L.step and Slot(shape) + shape.gap or L.row
 end
 
 local NONE_FIT = {}
@@ -175,6 +190,43 @@ local function Riding()
 	return not Loose() and buffs.side == harm.side and buffs.wrap == "DOWN" and harm.wrap == "DOWN"
 end
 
+-- Whether a layout's written places (HUD.Fix) have the debuffs somewhere below the buffs, with nothing moved by hand.
+-- Extra buff rows would run into the debuffs there.
+local function Sinks()
+	local buffs, harm = parts.buffs, parts.harm
+	local room, under = box and box.fixed, hbox and hbox.fixed
+	if not (room and under) or room[3] ~= under[3] then return false end
+	if buffs.side ~= harm.side or buffs.wrap ~= "DOWN" or harm.wrap ~= "DOWN" or HUD.Sampling(box) then return false end
+	for _, own in ipairs({ box, hbox }) do
+		if HUD.IsDragging(own) or HUD.IsPlaced(own) or HUD.Docked(own) then return false end
+	end
+	local top, left, right = box:GetTop(), box:GetLeft(), box:GetRight()
+	local harmTop, harmLeft, harmRight = hbox:GetTop(), hbox:GetLeft(), hbox:GetRight()
+	if not (top and left and right and harmTop and harmLeft and harmRight) then return false end
+	for _, at in ipairs({ top, left, right, harmTop, harmLeft, harmRight }) do
+		if issecretvalue(at) then return sinking end
+	end
+	local whole = UIParent:GetEffectiveScale()
+	local k, harmK = box:GetEffectiveScale() / whole, hbox:GetEffectiveScale() / whole
+	return harmTop * harmK <= top * k - room[2] + 1 and harmLeft * harmK < right * k and left * k < harmRight * harmK
+end
+
+-- The width and height of a window's written room (HUD.Fix), in the window's units. A layout can give the window a
+-- smaller scale, and then more fits. A scale the player picked isn't counted: the rows keep their number and get bigger.
+local function RoomOf(own)
+	local room = own.fixed
+	local k = room[5] or 1
+	return room[1] / k, room[2] / k
+end
+
+-- The height of the buff rows that fit the buffs' written room, in row units, without the gap after the last one.
+local function RoomTall()
+	local L = LOOKS[Look()]
+	local _, tall = RoomOf(box)
+	local rows = math.max(1, math.floor(tall / (L.row * Scale()) + 0.01))
+	return rows * L.row - (L.bars and BAR_GAP or GAP)
+end
+
 -- Whether the missing buffs are docked beside the buffs at their default place and width.
 local function AskBeside()
 	return rbox ~= nil and not HUD.IsDragging(rbox) and rbox.dockedBy == box
@@ -190,7 +242,8 @@ local function DefaultLines(part, L)
 	local room = part.box and part.box.fixed
 	if room then
 		local most = L.bars and part.ask and BEYOND.keep or part.harm and L.harms or L.rows
-		return math.max(1, math.min(most, math.floor(room[2] / (L.row * Scale()) + 0.01)))
+		local _, tall = RoomOf(part.box)
+		return math.max(1, math.min(most, math.floor(tall / ((part.ask and AskRow(L) or L.row) * Scale()) + 0.01)))
 	end
 	if L.bars then return part.ask and BEYOND.keep or (part.harm and L.harms or L.rows) end
 	if part.ask then return 1 end
@@ -204,11 +257,12 @@ local function DefaultLines(part, L)
 	return part.harm and L.harms or L.rows
 end
 
--- How many pieces go on a line: `most`, or fewer when the row's place (HUD.Fix) is narrower than that.
+-- How many pieces go on a line: `most`, or as many as fit the row's written place (HUD.Fix).
 local function Within(part, L, most)
 	local room = part.box and part.box.fixed
 	if not (room and L.step) then return most end
-	return math.max(1, math.min(most, math.floor(((room[1] - Room()) / Scale() + GAP) / L.step + 0.01)))
+	local step = part.ask and room[4] and AskRow(L) or L.step
+	return math.max(1, math.floor(((RoomOf(part.box) - Room()) / Scale() + GAP) / step + 0.01))
 end
 
 -- Returns, in this order: a buff line's width, buff lines, debuff lines, a loose debuff line's width, missing slots per
@@ -221,8 +275,8 @@ local function Fitted()
 	if L.step then
 		local most = Across(L)
 		local across, harmAcross = fit.across or Within(parts.buffs, L, most), fit.harmAcross or Within(parts.harm, L, most)
-		if fit.across or across < most then line = across * L.step - GAP end
-		if fit.harmAcross or harmAcross < most then harm = harmAcross * L.step - GAP end
+		if fit.across or across ~= most then line = across * L.step - GAP end
+		if fit.harmAcross or harmAcross ~= most then harm = harmAcross * L.step - GAP end
 	end
 	return line, fit.lines or DefaultLines(parts.buffs, L), fit.harms or DefaultLines(parts.harm, L), harm,
 		fit.askAcross or Within(ask, L, BEYOND.keep), fit.askLines or DefaultLines(ask, L)
@@ -231,7 +285,8 @@ end
 -- A window's height, worked out from its lines. Reading it back from the rows could give a secret value.
 local function Tall(part)
 	local _, lines, harms, _, _, askLines = Fitted()
-	return (part.ask and askLines or part.harm and harms or lines) * LOOKS[Look()].row * Scale()
+	local L = LOOKS[Look()]
+	return (part.ask and askLines * AskRow(L) or (part.harm and harms or lines) * L.row) * Scale()
 end
 
 local function Way(part)
@@ -316,9 +371,13 @@ local function Alone(part)
 	return not (RUNS[against] or RUNS[level])
 end
 
+-- The direction more lines go. "auto" is only offered for the requests: their written place's direction, else down.
 local function WrapOf(part)
 	local wrap = part.wrapKey and T.db[part.wrapKey]
-	return WRAP[wrap] and wrap or "DOWN"
+	if WRAP[wrap] then return wrap end
+	local own = part.box
+	local up = own and own.fixed and own.fixed[4] and not HUD.Docked(own)
+	return up and "UP" or "DOWN"
 end
 
 -- The side a row runs from, or while dragging, where it would land. An explicit Grow setting wins; otherwise it runs
@@ -450,7 +509,9 @@ end
 
 -- The rows' height can be secret, so two status bars place the debuffs: the depth bar as tall as the rows, and the gap
 -- bar below it. In Edit Mode they go below the whole buff window so the windows never overlap.
-local hung   -- whether the debuffs' veil is anchored to the gap bar yet
+-- At a written place (sinking) the depth bar starts above the debuffs' window, higher by the cap bar's fill. Its lower
+-- end is then at the window's top while the rows fit their room, and below it by the height of the rows that don't.
+local hung   -- whether the debuffs' veil is anchored to the bars yet
 local function Tell()
 	if not depth then return end
 	local buffs, pair = parts.buffs, made[Look()]
@@ -468,20 +529,39 @@ local function Tell()
 	end
 	if not readable or tall ~= depth.told then
 		depth:SetValue(tall)
+		cap:SetValue(tall)
 		depth.told = readable and tall or nil
 	end
 	if not readable or room ~= apart.told then
 		apart:SetValue(room)
 		apart.told = readable and room or nil
 	end
-	if not Riding() or hung then return end
+	if hung or not (sinking or Riding()) then return end
 	hung = true
-	-- The depth fill starts one unit long so it's never zero, and that unit comes off here. Room() is the handle's.
 	local scale, way = Scale(), Way(parts.harm)
-	local veil = parts.harm.veil
+	local veil, from, rise = parts.harm.veil, nil, PULL.edge
+	depth:ClearAllPoints()
+	if sinking then
+		local most = RoomTall()
+		cap:SetPoint("BOTTOMLEFT", hbox, "TOPLEFT")
+		cap:SetPoint("BOTTOMRIGHT", hbox, "TOPRIGHT")
+		cap:SetHeight((most + 1) * scale)
+		cap:SetMinMaxValues(-1, most)
+		cap:SetValue(tall)
+		depth:SetPoint("TOPLEFT", cap:GetStatusBarTexture(), "TOPLEFT")
+		depth:SetPoint("TOPRIGHT", cap:GetStatusBarTexture(), "TOPRIGHT")
+		from = depth:GetStatusBarTexture()
+	else
+		depth:SetPoint("TOPLEFT", box, "TOPLEFT")
+		depth:SetPoint("TOPRIGHT", box, "TOPRIGHT")
+		from = apart:GetStatusBarTexture()
+		-- The depth fill starts one unit long so it's never zero, and that unit comes off here. The cap fill has the
+		-- same unit, so there's nothing to take off while sinking.
+		rise = rise + scale
+	end
+	-- Room() is the handle's.
 	veil:ClearAllPoints()
-	veil:SetPoint(way.near, apart:GetStatusBarTexture(), way.toward == 1 and "BOTTOMRIGHT" or "BOTTOMLEFT",
-		way.toward * (PULL.edge - Room()), scale + PULL.edge)
+	veil:SetPoint(way.near, from, way.toward == 1 and "BOTTOMRIGHT" or "BOTTOMLEFT", way.toward * (PULL.edge - Room()), rise)
 end
 
 -- The game lays a row out a frame or two after a change, with no event. So depth is followed for a few frames.
@@ -880,7 +960,9 @@ local function Stand()
 	buffs.pull:ClearAllPoints()
 	buffs.pull:SetPoint(bw.near, box, bw.near)
 	harm.pull:ClearAllPoints()
-	if not riding then
+	if sinking then
+		harm.pull:SetPoint(hw.near, depth:GetStatusBarTexture(), hw.toward == 1 and "BOTTOMRIGHT" or "BOTTOMLEFT")
+	elseif not riding then
 		harm.pull:SetPoint(hw.near, hbox, hw.near)
 	elseif up then
 		harm.pull:SetPoint("TOP", buffs.pull, "BOTTOM")
@@ -917,10 +999,6 @@ local function Veil(part)
 end
 
 -- The size of one slot past the rows, in the style's units.
-local function Slot(shape)
-	return shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
-end
-
 -- Edit Mode samples: made-up auras in an empty row. They're in the row's lay, so they hide with it.
 -- Entry: spell, seconds left (none: permanent), debuff type. of: the longest duration, which timers measure against.
 -- text, hair, under: the timer below an icon, the thin bar above it, their gap.
@@ -1115,10 +1193,13 @@ function S.AskChanged()
 	if ask.box and UI.PadPiece then UI.PadPiece(ask.box, ask.pad) end
 end
 
--- Anchors the debuffs: to the depth bar while they follow the buffs' height (Riding), else to their window.
+-- Anchors the debuffs: to the bars while they follow the buffs' height (Riding, Sinks), else to their window.
 local function Hang()
-	if not Riding() then Veil(parts.harm) else hung = nil end
-	Tell()   -- anchors the riding debuffs
+	local riding = Riding()
+	sinking = not riding and Sinks()
+	hung = nil
+	if not (riding or sinking) then Veil(parts.harm) end
+	Tell()   -- anchors the debuffs that follow
 	Stand()
 	Examples()
 end
@@ -1164,9 +1245,11 @@ local function Line()
 	local missing = rbox and not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox) and rbox or nil
 	local room = L.step and not fit.across and not box.fixed and HUD.DockRoom(box, nil, hbox, missing)
 	if not room then
-		if fit.askAcross and not shape.down then
-			fold.across = fit.askAcross
-			fold.room = fit.askAcross * step - shape.gap
+		local across = fit.askAcross
+		if not across and rbox and rbox.fixed and not HUD.IsPlaced(rbox) then across = select(5, Fitted()) end
+		if across and not shape.down then
+			fold.across = across
+			fold.room = across * step - shape.gap
 		else
 			fold.across, fold.room = nil, nil
 		end
@@ -1392,8 +1475,8 @@ function S.Apply()
 		parts.harm.lay:SetSize(harmWide, 1)
 		parts.harm.veil:SetSize(harmWide + 2 * PULL.edge, PULL.spill)
 		if rbox then
-			rbox:SetSize(askWide + Room(), askLines * L.row * scale)
-			ask.lay:SetSize(askWide, askLines * L.row * scale)
+			rbox:SetSize(askWide + Room(), askLines * AskRow(L) * scale)
+			ask.lay:SetSize(askWide, askLines * AskRow(L) * scale)
 		end
 		wipe(set)   -- so Refit recomputes every width
 		depth:SetHeight((PULL.deep + 1) * scale)
@@ -1502,9 +1585,9 @@ end
 
 -- Default and current icons-per-row helpers for Options.lua sliders.
 function S.DefaultAcross(which)
-	if which == "ask" then return BEYOND.keep end
 	local L = LOOKS[Look()]
-	return L.step and Across(L) or 1
+	if which == "ask" then return Within(ask, L, BEYOND.keep) end
+	return L.step and Within(parts[which] or parts.buffs, L, Across(L)) or 1
 end
 function S.GetAcross(which)
 	local fit = T.db.fit or NONE_FIT
@@ -1528,9 +1611,39 @@ function S.SetAcross(which, count)
 	S.Apply()
 end
 
--- For tests: the rows, the depth bar, each style's containers and the gap bar.
-function S.Parts() return parts, depth, made, apart end
+-- For tests: the rows, the depth bar, each style's containers, the gap bar and the cap bar.
+function S.Parts() return parts, depth, made, apart, cap end
 function S.AskPart() return ask end
+
+-- An invisible vertical status bar that things are anchored to. `down`: it fills from the top.
+local function Bar(down)
+	local bar = CreateFrame("StatusBar", nil, box)
+	bar:SetOrientation("VERTICAL")
+	bar:SetReverseFill(down)
+	bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+	bar:GetStatusBarTexture():SetAlpha(0)
+	return bar
+end
+
+local function MakeBars()
+	depth = Bar(true)
+	depth:SetPoint("TOPLEFT", box, "TOPLEFT")
+	depth:SetPoint("TOPRIGHT", box, "TOPRIGHT")
+	depth:SetHeight((PULL.deep + 1) * Scale())
+	depth:SetMinMaxValues(-1, PULL.deep)
+	depth:SetValue(0)
+	-- The gap bar gets the rows' height too: almost empty for an empty row, full for any real row (ROWS).
+	apart = Bar(true)
+	apart:SetPoint("TOPLEFT", depth:GetStatusBarTexture(), "BOTTOMLEFT")
+	apart:SetPoint("TOPRIGHT", depth:GetStatusBarTexture(), "BOTTOMRIGHT")
+	apart:SetHeight(APART * Scale())
+	apart:SetMinMaxValues(ROWS.floor, ROWS.least)
+	apart:SetValue(ROWS.empty)
+	cap = Bar(false)
+	cap:SetHeight(Scale())
+	cap:SetMinMaxValues(-1, 0)
+	cap:SetValue(0)
+end
 
 local NO_GRIP = {}
 local function EditOnly() return not HUD.IsUnlocked() and NO_GRIP or nil end
@@ -1557,14 +1670,14 @@ Plan = function(L, scale)
 	LEAST.harm[1], LEAST.harm[2] = wide, L.row * scale
 	local shape = SHAPES[Look()]
 	local askMinW = (shape.down and shape.width or Slot(shape)) * scale + Room()
-	LEAST.ask[1], LEAST.ask[2] = askMinW, L.row * scale
+	LEAST.ask[1], LEAST.ask[2] = askMinW, AskRow(L) * scale
 	if not HUD.Made then return end
 	-- A custom size is reapplied here, worked out for this style without laying out twice.
 	planning = true
 	local line, _, _, own, askAcross = Fitted()
 	HUD.Made(box, line * scale + Room(), DefaultLines(parts.buffs, L) * L.row * scale)
 	HUD.Made(hbox, (Loose() and own or line) * scale + Room(), DefaultLines(parts.harm, L) * L.row * scale)
-	if rbox then HUD.Made(rbox, AskWidth(askAcross) * scale + Room(), DefaultLines(ask, L) * L.row * scale) end
+	if rbox then HUD.Made(rbox, AskWidth(askAcross) * scale + Room(), DefaultLines(ask, L) * AskRow(L) * scale) end
 	planning = false
 	set[box], set[hbox] = nil, nil   -- Refit passes the fitted widths again
 	local fit = T.db.fit
@@ -1591,19 +1704,19 @@ end
 Keep = function(part, width, height)
 	local L, scale = LOOKS[Look()], Scale()
 	local fit = T.db.fit
-	local lines = math.max(1, math.floor(height / (L.row * scale) + 0.5))
+	local lines = math.max(1, math.floor(height / ((part.ask and AskRow(L) or L.row) * scale) + 0.5))
 	if lines == DefaultLines(part, L) then lines = nil end
 	local was, were, across
 	if part.ask then
 		local shape = SHAPES[Look()]
 		local step = Slot(shape) + shape.gap
 		across = not shape.down and math.max(1, math.floor(((width - Room()) / scale + shape.gap) / step + 0.5)) or nil
-		if across == BEYOND.keep then across = nil end
+		if across == Within(ask, L, BEYOND.keep) then across = nil end
 		was, were = fit.askAcross, fit.askLines
 		fit.askAcross, fit.askLines = across, lines
 	else
 		across = L.step and math.max(L.fewest, math.floor(((width - Room()) / scale + GAP) / L.step + 0.5)) or nil
-		if across == (L.step and Across(L)) then across = nil end
+		if across == (L.step and Within(part, L, Across(L))) then across = nil end
 		if part.harm then
 			was, were = fit.harmAcross, fit.harms
 			if not Loose() then across = was end
@@ -1636,7 +1749,7 @@ local function PutState(part, sideKey, growKey, wrapKey, acrossKey, linesKey, ke
 		Sided(part, sideKey, kept)
 		return
 	end
-	T.db[sideKey], T.db[growKey], T.db[wrapKey] = kept[1], kept[2] or "auto", kept[3] or "DOWN"
+	T.db[sideKey], T.db[growKey], T.db[wrapKey] = kept[1], kept[2] or "auto", kept[3] or (part.ask and "auto" or "DOWN")
 	T.db.fit = T.db.fit or {}
 	T.db.fit[acrossKey], T.db.fit[linesKey] = kept[4], kept[5]
 	part.asked = nil
@@ -1693,6 +1806,7 @@ function S.Start()
 	box = HUD.Create({
 		id = "shybuffs-shelf", title = "Buffs",
 		group = "buffs",
+		strata = "LOW",   -- under every window, like the game's aura frames
 		switch = {
 			get = function() return T.db.shelf == true end,
 			set = function(on) Shy.Settings.Change("Buffs", "look", on and Look() or "off") end,
@@ -1717,27 +1831,7 @@ function S.Start()
 	MakeRow(parts.buffs)
 	parts.buffs.wrap = WrapOf(parts.buffs)
 	parts.buffs.side = (not GROW[T.db.buffsGrow] and Alone(parts.buffs) and SIDES[T.db.buffsSide or ""] and T.db.buffsSide) or SideOf(parts.buffs)
-	depth = CreateFrame("StatusBar", nil, box)
-	depth:SetOrientation("VERTICAL")
-	depth:SetReverseFill(true)
-	depth:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
-	depth:GetStatusBarTexture():SetAlpha(0)
-	depth:SetPoint("TOPLEFT", box, "TOPLEFT")
-	depth:SetPoint("TOPRIGHT", box, "TOPRIGHT")
-	depth:SetHeight((PULL.deep + 1) * Scale())
-	depth:SetMinMaxValues(-1, PULL.deep)
-	depth:SetValue(0)
-	-- The gap bar gets the rows' height too: almost empty for an empty row, full for any real row (ROWS).
-	apart = CreateFrame("StatusBar", nil, box)
-	apart:SetOrientation("VERTICAL")
-	apart:SetReverseFill(true)
-	apart:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
-	apart:GetStatusBarTexture():SetAlpha(0)
-	apart:SetPoint("TOPLEFT", depth:GetStatusBarTexture(), "BOTTOMLEFT")
-	apart:SetPoint("TOPRIGHT", depth:GetStatusBarTexture(), "BOTTOMRIGHT")
-	apart:SetHeight(APART * Scale())
-	apart:SetMinMaxValues(ROWS.floor, ROWS.least)
-	apart:SetValue(ROWS.empty)
+	MakeBars()
 	-- The debuffs can dock anywhere from its top to its bottom, so they sit right under the last row.
 	box.dockSlack = true
 	parts.buffs.lay:SetSize(wide, Tall(parts.buffs))
@@ -1745,6 +1839,7 @@ function S.Start()
 	hbox = HUD.Create({
 		id = "shybuffs-debuffs", title = "Debuffs",
 		group = "buffs",
+		strata = "LOW",   -- under every window, like the game's aura frames
 		switch = {
 			get = function() return T.db.debuffs == true end,
 			set = function(on) Shy.Settings.Change("Buffs", "debuffs", on) end,
@@ -1767,6 +1862,7 @@ function S.Start()
 	rbox = HUD.Create({
 		id = "shybuffs-missing", title = "Missing buffs",
 		group = "buffs",
+		strata = "LOW",   -- under every window, like the game's aura frames
 		switch = {
 			get = function() return T.db.missing == true end,
 			set = function(on) Shy.Settings.Change("Buffs", "missing", on) end,
@@ -1831,7 +1927,8 @@ function S.Start()
 	-- Dragged out from under the buffs, the debuffs' window moves to where the row was drawn, so nothing jumps.
 	-- In Edit Mode the window is already there, so it isn't moved or resized mid-drag.
 	Shy:OnFor("SHY_HUD_MOVING", hbox, function()
-		local wasRiding = Under() and parts.buffs.side == parts.harm.side and parts.buffs.wrap == "DOWN" and parts.harm.wrap == "DOWN"
+		local wasRiding = sinking
+			or Under() and parts.buffs.side == parts.harm.side and parts.buffs.wrap == "DOWN" and parts.harm.wrap == "DOWN"
 		if HUD.IsUnlocked() or not wasRiding then
 			Hang()
 			return

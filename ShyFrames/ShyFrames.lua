@@ -24,6 +24,7 @@ local T = Shy:NewAddon(ADDON, {
 		fill = "look",         -- the bars' fill: "look" | "game" | "theme"
 		gameAt = false,        -- where the game's layout in use has its unit frames (Place.lua)
 		gamePlaces = {},       -- the same for each layout you've used, by its key
+		newPlaces = false,     -- this account got the addon after version 6.3.0 (P.NewPlaces)
 		fade = false,
 		doom = true,           -- damage your DoTs still have to deal, on the target's bar (ShyDots)
 		mend = true,           -- healing your HoTs still have to do, at the end of a friend's health (ShyHots)
@@ -74,7 +75,7 @@ local T = Shy:NewAddon(ADDON, {
 		-- [class][input] = "target", "menu", a spell name or a spell ID (Clicks.lua).
 		clicks = {},
 	},
-	keep = { clicks = true, portraitsMoved = true, portraitsFollow = true, numbersMoved = true, alignMoved = true, alignFollows = true, profilesMoved = true },   -- a reset keeps these
+	keep = { clicks = true, portraitsMoved = true, portraitsFollow = true, numbersMoved = true, alignMoved = true, alignFollows = true, profilesMoved = true, newPlaces = true },   -- a reset keeps these
 })
 ns.T = T
 
@@ -262,19 +263,21 @@ function T:Everything()
 end
 
 function T:OnLogin()
+	if self.isNew then self.db.newPlaces = true end
 	ns.NewPortraits(self.db)
 	ns.NewNumbers(self.db)
 	ns.OldProfiles()
 	-- Picked on setup's Start page before the addon loaded.
 	local raid, everything = Shy.Pended("raid"), Shy.Pended("everything.ShyFrames")
 	if ns.Raid and (raid or everything) then self.db.raid.on = "ours" end
-	started = true
 	ns.Frames.Start()
 	ns.Place.Start()
 	if ns.Totems then ns.Totems.Start() end
 	if ns.Raid then ns.Raid.Start() end
 	ns.Fader.Start()
 	if ns.Clicks then ns.Clicks.Listen() end
+	-- Only now do T:Apply's calls do anything. A theme change can call it at any time, and the layout needs every box.
+	started = true
 	-- The first apply defers what it doesn't show, like the raid cells.
 	ns.Frames.first = true
 	self:Apply()
@@ -349,11 +352,20 @@ function ns.CellRise()
 	return L.Rise(L.RISER.cell, 1)
 end
 
--- Whether ShyBuffs' icons on the target sit on the combo point housing. The housing then always shows under them, so
--- they never float past the edge.
-function ns.Plinth()
+-- Whether your class builds combo points and ShyBuffs' icons are on the frames. Doesn't depend on your form.
+function ns.Stacked()
 	local buffs = Shy.addons.Buffs
 	return ns.Layout.Stacked(UnitClassBase("player")) and buffs ~= nil and buffs.Rows ~= nil and buffs:Rows() and true or false
+end
+
+-- False for a druid outside cat form, whose combo points stay hidden. True for every other class.
+function ns.Builds()
+	return UnitClassBase("player") ~= "DRUID" or UnitPowerType("player") == Enum.PowerType.Energy
+end
+
+-- Whether the target's combo point housing shows even without points, because ShyBuffs' icons sit on it.
+function ns.Plinth()
+	return ns.Stacked() and ns.Builds()
 end
 
 -- For ShyDock's role layouts. Each frame's size in UIParent units by kind, with the box's and frame's scales applied.
@@ -501,8 +513,8 @@ function T:ClickArt(texture, what) return ns.Clicks.Lay(texture, what) end
 function T:ClickPanel(parent) return ns.Clicks.Panel(parent) end
 
 -- For ShyBuffs: the riser art and measures, in plate units. `size` is a plate's icons, up to `lines` rows. `cell` is
--- a party cell's, one row. `stacked`: the target's icons sit on its combo points, `combo` high. Nothing may go past
--- this room. Cached and shared, so read it and never change it.
+-- a party cell's, one row. `stacked`: the target's icons sit on its combo points, `combo` high, while those show
+-- (T:ComboShown). Nothing may go past this room. Cached and shared, so read it and never change it.
 local riser
 function T:Riser()
 	local L = ns.Layout
@@ -513,6 +525,13 @@ function T:Riser()
 		gap = L.RISER.gap, pad = L.RISER.pad, foot = L.RISER.foot, ends = L.RISER.ends, combo = L.COMBO.rise,
 		stacked = stacked }
 	return riser
+end
+
+-- Whether the target's combo point housing is shown. "SHY_COMBO" (shown) fires on change, in combat too.
+function T:ComboShown()
+	local frame = ns.Frames.byKey.target
+	local plate = frame and ns.Frames.Built(frame)
+	return plate ~= nil and plate.combo ~= nil and plate.combo.up == true
 end
 
 -- For ShyBuffs: where a frame's icon row starts. Returns the side it grows from ("LEFT" or "RIGHT", mirrored on the

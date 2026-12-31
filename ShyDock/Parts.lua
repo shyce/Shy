@@ -981,7 +981,7 @@ local function RoleClear(g, c, out, more)
 		c and c.rects and c.rects.box and PlateRoom(c) or false, out.threat or false, g.chat and g.chat.art or false,
 		g.meter and g.meter.art or false, g.low or false, g.rack and g.rack.rects and g.rack.rects[-1] or false,
 		g.rack and g.rack.rects and g.rack.rects[1] or false, g.second and g.second.art or false,
-		c and c.bare and c.rects.stances or false }) do
+		c and c.stancesOff and c.rects.stances or false }) do
 		if r then clear[#clear + 1] = r end
 	end
 	for _, r in ipairs(more or {}) do clear[#clear + 1] = r end
@@ -1372,34 +1372,37 @@ function P.List(g, now, c, s)
 	local h = g.housing
 	Add("housing", h.left, h.bottom, h.right, h.top, { label = "Action bars" })
 	for _, bar in ipairs(g.stacked) do
+		local columns = bar == "main" and g.columns or Console.BUTTONS
 		for i = 0, Console.BUTTONS - 1 do
-			local l = (g.x or 0) - g.width / 2 + i * g.pitch
-			Add("button", l, g.rows[bar], l + g.button, g.rows[bar] + g.button)
+			local l, b = (g.x or 0) - g.width / 2 + i % columns * g.pitch, g.rows[bar] + math.floor(i / columns) * g.pitch
+			Add("button", l, b, l + g.button, b + g.button)
 		end
 	end
-	local apart = g.apart
-	if apart and apart.on then
-		local r = apart.rect
-		Add("housing", r[1], r[2], r[3], r[4], { label = "Action bar" })
-		for i = 0, Console.BUTTONS - 1 do
-			local column, line = i % apart.columns, math.floor(i / apart.columns)
-			local l, b = r[1] + Console.PAD + column * g.pitch, apart.y + line * g.pitch
-			Add("button", l, b, l + g.button, b + g.button)
+	for _, apart in pairs(g.aparts or {}) do
+		if apart.on then
+			local r = apart.rect
+			Add("housing", r[1], r[2], r[3], r[4], { label = "Action bar" })
+			for i = 0, Console.BUTTONS - 1 do
+				local column, line = i % apart.columns, math.floor(i / apart.columns)
+				local l, b = r[1] + Console.PAD + column * g.pitch, apart.y + line * g.pitch
+				Add("button", l, b, l + g.button, b + g.button)
+			end
 		end
 	end
 
 	-- The side bars
 	local rack = g.rack
-	local size = Console.BUTTON * rack.percent / 100
-	local step = size + Console.SPACING * rack.percent / 100
 	-- Adds the buttons of the side bar `of` (-1 left, 1 right) inside the rack's rect `r`.
 	local function Buttons(r, of)
+		local shape = Console.RackShape(rack, of)
+		local size = Console.BUTTON * shape.percent / 100
+		local step = size + Console.SPACING * shape.percent / 100
 		local foot = rack.slots[of][2]
 		local first = r[1] + Console.PAD
 		-- Two upright bars in one rack: the right one starts at its slot.
-		if rack.joined and not rack.flat and of > 0 then first = rack.slots[of][1] end
-		for column = 0, rack.columns - 1 do
-			for row = 0, rack.rows - 1 do
+		if rack.joined and not shape.flat and of > 0 then first = rack.slots[of][1] end
+		for column = 0, shape.columns - 1 do
+			for row = 0, shape.rows - 1 do
 				local l, b = first + column * step, foot + row * step
 				Add("button", l, b, l + size, b + size)
 			end
@@ -1431,14 +1434,14 @@ function P.List(g, now, c, s)
 	end
 	-- The pet bar and the frame behind it
 	do
-		local row = Console.PET.row
+		local row = g.petBar or Console.PET.row
 		local left = g.pet.left + Console.PAD
 		Rect("deck", { g.pet.left, g.pet.bottom, g.pet.right, g.pet.top }, { label = "Pet bar" })
 		Add("petbar", left, g.petRow, left + row.width, g.petRow + row.button, { cells = Console.PET.count, faint = true })
 	end
 
-	-- A layout by role: unit frames, group and threat meter
-	local role = P.Role(g, now, c, s.threat)
+	-- A layout by role, or any layout with written places: unit frames, group and threat meter
+	local role = g.set and ns.Places.Role(g.set) or P.Role(g, now, c, s.threat)
 	if role then
 		-- One outline around the unit frames, or one per side when they're far apart.
 		local function Round(keys)
@@ -1449,7 +1452,7 @@ function P.List(g, now, c, s)
 			end
 			Add("plates", l, b, r, t, { label = "Unit frames", group = true })
 		end
-		local mode = g.role.frames
+		local mode = g.role and g.role.frames
 		if mode == nil or mode == "low" or mode == "corner" then
 			Round({ "player", "pet", "focus", "target", "targettarget" })
 		else
@@ -1533,13 +1536,17 @@ function P.List(g, now, c, s)
 	local mapLeft, mapRight = half - CORNER - now.map.width, half - CORNER
 	local mapFoot, mapTop = H - CORNER - now.map.height, H - CORNER
 	-- With the map elsewhere (g.low), the column stays at the top right.
-	if g.low then
+	if g.set then
+		Rect("map", g.set.map, { label = "Minimap" })
+	elseif g.low then
 		Add("map", g.low[1], g.low[2], g.low[3], g.low[4], { label = "Minimap" })
 	else
 		Add("map", mapLeft, mapFoot, mapRight, mapTop, { label = "Minimap" })
 	end
 	local AURA, CELL, FOLD, GAP = P.AURA, P.CELL, P.FOLD, P.AURA_GAP
 	local right, top = mapLeft - SEAM, H - CORNER
+	local set = g.set   -- written places: each piece is drawn at its rectangle
+	if set then right, top = set.buffs[3], set.buffs[4] end
 	local across, rows = P.AuraRows(now)
 	Add("buffs", right - across * (AURA + GAP) - FOLD, top - rows * CELL, right, top, { label = "Buffs", group = true })
 	for i = 1, P.BUFFS do
@@ -1548,34 +1555,48 @@ function P.List(g, now, c, s)
 		Add("buff", r - AURA, top - row * CELL - AURA, r, top - row * CELL)
 	end
 	local dtop = top - rows * CELL
+	if set then right, dtop = set.debuffs[3], set.debuffs[4] end
 	Add("debuffs", right - FOLD - P.DEBUFFS * (AURA + GAP), dtop - CELL, right - FOLD, dtop, { label = "Debuffs", group = true })
 	for i = 1, P.DEBUFFS do
 		local r = right - FOLD - (i - 1) * (AURA + GAP)
 		Add("debuff", r - AURA, dtop - AURA, r, dtop)
 	end
-	-- Down from the map: the guide if it's docked, the micro menu and bags, then the quest list down to `roof`.
-	local roof = P.ColumnClear(g, now, s.threat, P.ColumnFloor(g, now), mapLeft, mapRight, c)
-	local docked = s.deck and s.arrange
-	local deckFoot
-	if docked then
-		-- Its planned height, or less if the menu under it needs the room.
-		local y = mapFoot - SEAM
-		local menu = Console.Column(now, y, s.arrange and true or false).rows
-		deckFoot = max(roof + (menu > 0 and menu + SEAM or 0), y - Console.HEAD - Console.QUESTS)
-		Add("guide", mapLeft, deckFoot, mapRight, y, { label = "Guide", group = true })
-		Add("guide", mapLeft, deckFoot, mapRight, y)
+	if set then
+		-- The menu's header, and the guide with the quest list in it. Without the guide the quests have its place.
+		local guide = set.guide
+		Rect("tray", set.menu, { label = "Menu" })
+		if s.deck and s.arrange then
+			Rect("guide", guide, { label = "Guide", group = true })
+			Rect("guide", guide)
+		else
+			Rect("column", guide, { label = "Objectives", group = true })
+			Add("objectives", guide[1], max(guide[2], guide[4] - (s.quests or P.OBJECTIVES)), guide[3], guide[4])
+		end
+	else
+		-- Down from the map: the guide if it's docked, the micro menu and bags, then the quest list down to `roof`.
+		local roof = P.ColumnClear(g, now, s.threat, P.ColumnFloor(g, now), mapLeft, mapRight, c)
+		local docked = s.deck and s.arrange
+		local deckFoot
+		if docked then
+			-- Its planned height, or less if the menu under it needs the room.
+			local y = mapFoot - SEAM
+			local menu = Console.Column(now, y, s.arrange and true or false).rows
+			deckFoot = max(roof + (menu > 0 and menu + SEAM or 0), y - Console.HEAD - Console.QUESTS)
+			Add("guide", mapLeft, deckFoot, mapRight, y, { label = "Guide", group = true })
+			Add("guide", mapLeft, deckFoot, mapRight, y)
+		end
+		local column = Console.Column(now, deckFoot, s.arrange and true or false)
+		-- The menu's drawer: its handle, and its rows unless it's closed (now.tucked).
+		if column.pull then Rect("pull", column.pull, { label = "Menu", side = "top" }) end
+		if not (column.pull and now.tucked) then
+			Rect("tray", column.tray)
+			Rect("menu", column.menu, { label = "Micro menu", cells = P.MENU_CELLS })
+			Rect("bags", column.bags, { label = "Bags", cells = P.BAG_TILES, fromRight = true })
+		end
+		local y = column.foot - SEAM
+		Add("column", mapLeft, roof, mapRight, y, { label = "Objectives", group = true })
+		if y - P.OBJECTIVES_DRAWN > roof then Add("objectives", mapLeft, max(roof, y - (s.quests or P.OBJECTIVES)), mapRight, y) end
 	end
-	local column = Console.Column(now, deckFoot, s.arrange and true or false)
-	-- The menu's drawer: its handle, and its rows unless it's closed (now.tucked).
-	if column.pull then Rect("pull", column.pull, { label = "Menu", side = "top" }) end
-	if not (column.pull and now.tucked) then
-		Rect("tray", column.tray)
-		Rect("menu", column.menu, { label = "Micro menu", cells = P.MENU_CELLS })
-		Rect("bags", column.bags, { label = "Bags", cells = P.BAG_TILES, fromRight = true })
-	end
-	local y = column.foot - SEAM
-	Add("column", mapLeft, roof, mapRight, y, { label = "Objectives", group = true })
-	if y - P.OBJECTIVES_DRAWN > roof then Add("objectives", mapLeft, max(roof, y - (s.quests or P.OBJECTIVES)), mapRight, y) end
 
 	-- The farming session in the top left corner, below a group or raid there
 	if s.farm then

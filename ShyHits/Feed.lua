@@ -2,7 +2,8 @@
 -- UNIT_COMBAT (unit, what, how, amount, school) reports each hit a unit takes, with no source.
 -- "WOUND" with an amount is damage, and without one a miss or absorb. "HEAL" is a heal.
 -- Anything else is a word (CombatFeedbackText).
--- It fires once per unit token. "nameplateN" is used, and "target" only until a nameplate token is seen.
+-- It fires once per unit token. "nameplateN" is used, "target" only until a nameplate token is seen, and "target" and the
+-- soft targets for a unit whose nameplate is gone (OnGone).
 -- Heals on you get the caster's name from COMBAT_TEXT_UPDATE, matched by amount within WINDOW.
 -- Any payload may be secret. A secret amount is still drawn. A secret kind or name is skipped.
 -- A hit well over your usual is drawn larger. The usual is learned from readable amounts.
@@ -34,6 +35,7 @@ local ENGINE = {
 	{ "floatingCombatTextHonorGains_v2", "gainHonor", true, "0" },
 }
 local WORLD, HUGE = "WorldTextScale_v2", 1000
+local ENEMIES = "nameplateShowEnemies"
 -- COMBAT_TEXT_UPDATE kinds that are a heal on you (CombatTextConstants.lua).
 local HEALS = {
 	HEAL = true, HEAL_CRIT = true, PERIODIC_HEAL = true, PERIODIC_HEAL_CRIT = true,
@@ -78,7 +80,8 @@ local function Read(what, how, amount)
 		if not Secret(amount) and amount == 0 then return nil end
 		return how == "CRITICAL" and "crit" or "hit", nil, true
 	elseif what == "WOUND" then
-		if Secret(amount) or amount ~= 0 then
+		-- The game names what stopped a hit only when nothing got through, so a secret amount is 0 then.
+		if (Secret(amount) and not STOPPED[how]) or (not Secret(amount) and amount ~= 0) then
 			if how == "CRITICAL" or how == "CRUSHING" then return "crit" end
 			if how == "GLANCING" then return "glance" end
 			return "hit"
@@ -230,91 +233,60 @@ local function OnYou(what, how, amount, school)
 	if entry and heal and T.db.healer then Healed(entry, amount) end
 end
 
-local plated, platedAt   -- set in Written and Settle, below
+local plated, platedAt = 0, nil   -- heals drawn by nameplates in the instant `platedAt`
 
--- Whose hit. The game never says. When only yours are wanted, a hit or heal counts as yours when it lands right
--- after you act. Your swing allows `melee` seconds and two hits, since one may be an extra attack. Your shot allows
--- `shot` seconds of flight. A spell allows `cast` seconds on your target, and `wide` seconds on anyone for up to `most`
--- hits, for area spells and clicked heals. A channel counts one hit on your target every `channel` seconds.
--- DoT ticks follow no act. ShyDots knows each spell's rhythm on each mob, so a hit in its school on the beat counts,
--- one per `beat`. It's a guess. Someone else's hit in that instant counts as yours, and a proc's later DoT is missed.
--- Pet hits aren't guessed. The game's numbers show them (ENGINE, above).
-local MINE = { melee = 0.12, shot = 1.2, cast = 1.6, wide = 0.3, most = 6, late = 0.06, channel = 0.5, beat = 0.6, acts = 6, held = 4 }
-local ticked = {}          -- nameplate -> when a hit on it last counted as your tick
-local onlyMine = false     -- only your hits are drawn on nameplates
-local acts, actAt = {}, 0  -- a ring of recent acts: { till, left, wideTill, wideLeft, usedAt }
-local channelling, channelAt = false, 0
--- Hits on your target reported just before the act they may belong to. The game may report the hit first.
-local late = { n = 0, plate = {}, what = {}, how = {}, amount = {}, school = {}, at = {} }
+local Whose = ns.Whose     -- nil until the client restarts, after an update that added the file
+local onlyMine = false     -- only your hits are drawn on nameplates (Whose.lua decides)
+-- Tokens that still name a unit whose nameplate is gone. A hit is reported once for each, in the same frame.
+local AFTER = { target = true, softenemy = true, softinteract = true }
+local lateAt, lateUnit     -- the last such hit, and the token it was drawn for
 
--- Whether what just landed, on your target or anyone, came from something you did. One act covers everything
--- reported in the instant it's first used, since one hit is reported under several tokens.
-local function Mine(onTarget, now)
-	for i = 1, MINE.acts do
-		local a = acts[i]
-		if a and a.usedAt == now then return true end
+-- Draws a hit. spot: Where.Life. at: when it was reported. sure, kills: see `draw` in Whose.lua, nil while everyone's hits show.
+local function Written(spot, what, how, amount, school, at, sure, kills)
+	local pair = Where.Of(spot)
+	if not pair then return end
+	if what == "HEAL" then
+		if platedAt ~= at then plated, platedAt = 0, at end
+		plated = plated + 1
+	else
+		Where.Hit(pair)   -- gains that follow come from this unit
 	end
-	for i = 1, MINE.acts do
-		local a = acts[i]
-		if a then
-			if onTarget and a.left > 0 and now <= a.till then
-				a.left, a.usedAt = a.left - 1, now
-				return true
-			elseif a.wideLeft > 0 and now <= a.wideTill then
-				a.wideLeft, a.usedAt = a.wideLeft - 1, now
-				return true
-			end
-		end
+	local e = F.Tell(pair, false, what, how, amount, school)
+	if e and onlyMine and not sure then e.guess = true end
+	if what ~= "WOUND" or not pair.crit then return end
+	-- The unit is already dead, so this was the killing blow. Of your hits, only the one with your kill line is.
+	if onlyMine and Whose.Kills() then
+		if e and kills then Stage.Final(pair.hurt, pair.crit) end
+	elseif spot.died then
+		Stage.Final(pair.hurt, pair.crit)
 	end
-	if onTarget and channelling and now - channelAt >= MINE.channel then
-		channelAt = now
-		return true
-	end
-	return false
 end
 
--- Whether a hit on a nameplate is your DoT's tick. ShyDots says it's on the beat of one of your spells
--- in that school, and no other hit has claimed that beat.
-local function Tick(nameplate, unit, what, school, now)
-	if what ~= "WOUND" then return false end
-	local last = ticked[nameplate]
-	if last == now then return true end
-	if last and now - last < MINE.beat then return false end
-	local dots = Shy.addons.Dots
-	if not (dots and dots.TickOn and dots:IsOn() and dots:TickOn(unit, school)) then return false end
-	ticked[nameplate] = now
-	return true
-end
-
-local Written   -- defined below
-
--- You acted, so hits may follow. Hits held from just before it are drawn now.
-local function Act(till, left, wideTill, wideLeft)
-	if not onlyMine then return end
-	actAt = actAt % MINE.acts + 1
-	local a = acts[actAt]
-	if not a then
-		a = {}
-		acts[actAt] = a
-	end
-	a.till, a.left, a.wideTill, a.wideLeft, a.usedAt = till, left, wideTill, wideLeft, nil
+-- A hit on a unit whose nameplate is gone, which is how most melee killing blows are reported.
+local function OnGone(unit, what, how, amount, school)
+	if what == "HEAL" then return end
 	local now = GetTime()
-	for i = 1, late.n do
-		local nameplate = late.plate[i]
-		if nameplate and now - late.at[i] <= MINE.late and not nameplate:IsForbidden() and Mine(true, now) then
-			Written(nameplate, late.what[i], late.how[i], late.amount[i], late.school[i])
-		end
-		late.plate[i], late.amount[i] = nil, nil
+	if lateAt == now and lateUnit ~= unit then return end
+	local spot = Where.Lately(UnitGUID(unit)) or (Whose and Whose.Struck())
+	if not spot then return end
+	lateAt, lateUnit = now, unit
+	if onlyMine then
+		Whose.Hit(spot, unit, true, what, how, amount, school)
+	else
+		Written(spot, what, how, amount, school, now)
 	end
-	late.n = 0
 end
 
 local function OnPlate(unit, what, how, amount, school)
 	local viaTarget = unit == "target"
-	if not viaTarget and not plateToken[unit] then return end
-	if viaTarget and platesSpeak then return end
+	if not plateToken[unit] and not AFTER[unit] then return end
 	local nameplate = C_NamePlate.GetNamePlateForUnit(unit)
-	if not nameplate or nameplate:IsForbidden() then return end
+	if not nameplate then
+		if AFTER[unit] then OnGone(unit, what, how, amount, school) end
+		return
+	end
+	if nameplate:IsForbidden() then return end
+	if not plateToken[unit] and (platesSpeak or not viaTarget) then return end
 	if nameplate == C_NamePlate.GetNamePlateForUnit("player") then return end   -- handled as "player"
 	local now = GetTime()
 	local last = heard[nameplate]
@@ -329,30 +301,15 @@ local function OnPlate(unit, what, how, amount, school)
 	if not viaTarget then platesSpeak = true end
 	last.time, last.what, last.viaTarget = now, what, viaTarget
 	if onlyMine then
-		local onTarget = nameplate == C_NamePlate.GetNamePlateForUnit("target")
-		if not Mine(onTarget, now) and not Tick(nameplate, unit, what, school, now) then
-			-- Not yours yet as far as we can tell. A hit on your target waits a moment for an act reported after it.
-			if onTarget and what ~= "HEAL" then
-				local i = late.n % MINE.held + 1
-				late.n = math.max(late.n, i)
-				late.plate[i], late.what[i], late.how[i], late.amount[i], late.school[i], late.at[i] = nameplate, what, how, amount, school, now
-			end
-			return
+		-- A mob's hit on a friendly player near you. A secret answer counts as attackable.
+		if what ~= "HEAL" then
+			local attackable = UnitCanAttack("player", unit)
+			if not Secret(attackable) and not attackable then return end
 		end
+		Whose.Hit(Where.Life(nameplate), unit, nameplate == C_NamePlate.GetNamePlateForUnit("target"), what, how, amount, school)
+		return
 	end
-	Written(nameplate, what, how, amount, school)
-end
-
-function Written(nameplate, what, how, amount, school)
-	local pair = Where.Plate(nameplate)
-	if what == "HEAL" then
-		local now = GetTime()
-		if platedAt ~= now then plated, platedAt = 0, now end
-		plated = plated + 1
-	else
-		Where.Hit(pair)   -- gains that follow come from this unit
-	end
-	F.Tell(pair, false, what, how, amount, school)
+	Written(Where.Life(nameplate), what, how, amount, school, now)
 end
 
 -- A heal on a friend with no usable nameplate. It goes on their unit frame,
@@ -382,13 +339,16 @@ end
 -- Otherwise a party member's goes on their frame. Your target's shows only if no party member's was reported,
 -- since it's one of them otherwise, and only if it isn't you.
 local held = { n = 0, unit = {}, how = {}, amount = {}, school = {} }
-plated = 0                        -- heals drawn by nameplates in the instant `platedAt`
 local youAt                       -- the instant a heal on you was last reported
 
 local function Settle()
 	local n, stamp = held.n, held.at
 	held.n = 0
-	if not T:IsOn() then return end
+	-- Whether these heals are yours is known once their frame is settled.
+	if not T:IsOn() or (held.unsure and not Whose.Mended(stamp)) then
+		for i = 1, n do held.amount[i] = nil end
+		return
+	end
 	local byPlates = platedAt == stamp and plated or 0
 	local parties, target = 0, nil
 	for i = 1, n do
@@ -407,8 +367,10 @@ local function Settle()
 	for i = 1, n do held.amount[i] = nil end
 end
 
-local function Friend(unit, how, amount, school)
+-- unsure: the frame's log lines tell whether it's yours.
+local function Friend(unit, how, amount, school, unsure)
 	local now = GetTime()
+	held.unsure = unsure
 	if held.n == 0 or held.at ~= now then
 		if held.n == 0 then C_Timer.After(0, Settle) end
 		held.at = now
@@ -423,6 +385,7 @@ local function Combat(unit, what, how, amount, school)
 	if Secret(unit) or Secret(what) or type(unit) ~= "string" then return end
 	if Secret(how) then how = nil end
 	local heal = what == "HEAL"
+	if onlyMine and (unit == "player" or unit == "pet") and (heal or what == "WOUND") then Whose.OnYou(what, school) end
 	if unit == "player" then
 		if heal then youAt = GetTime() end
 		if T.db.you then OnYou(what, how, amount, school) end
@@ -430,8 +393,10 @@ local function Combat(unit, what, how, amount, school)
 	end
 	-- Nameplate hits are ours only while the game's numbers are off there. Heals always are.
 	if drawing or (heal and T.db.plates) then OnPlate(unit, what, how, amount, school) end
-	if heal and T.db.friends and (inParty[unit] or unit == "target") and (not onlyMine or Mine(unit == "target", GetTime())) then
-		Friend(unit, how, amount, school)
+	if heal and T.db.friends and (inParty[unit] or unit == "target") then
+		local yours = true
+		if onlyMine then yours = Whose.Heal(unit == "target", school) end
+		if yours ~= false then Friend(unit, how, amount, school, yours == nil) end
 	end
 end
 
@@ -443,16 +408,20 @@ local function CombatText(kind)
 end
 
 -- Blizzard's numbers are off while ours draw on nameplates. Saved values are restored otherwise.
-local function Engine()
+local Engine
+function Engine()
 	local db = T.db
-	-- Party and raid each have a choice: everyone's ("all"), only yours ("mine"), or the game's ("game").
-	-- Solo, a hit on a nameplate is yours or your pet's.
-	local mode = "all"
+	-- Solo, party and raid each have a choice: everyone's ("all"), only yours ("mine"), or the game's ("game").
+	-- Solo has one because UNIT_COMBAT also reports hits by players outside your group.
+	local mode = db.solo
 	if IsInGroup() then mode = IsInRaid() and db.raid or db.party end
-	drawing = db.on and db.plates and mode ~= "game"
-	onlyMine = drawing and mode == "mine"
-	-- With no pet out, the game's numbers have nothing left to show there.
-	local pet = onlyMine and UnitExists("pet")
+	-- With enemy nameplates off there's nowhere to draw, so the game's numbers show.
+	drawing = db.on and db.plates and mode ~= "game" and GetCVar(ENEMIES) ~= "0"
+	onlyMine = drawing and mode == "mine" and Whose ~= nil
+	if Whose then Whose.Set(onlyMine, Written, Engine) end
+	-- With no pet out, the game's numbers have nothing left to show there. A combat log filter that sends your pet's lines
+	-- lets ours draw its hits.
+	local pet = onlyMine and UnitExists("pet") and not Whose.Pets()
 	for _, setting in ipairs(ENGINE) do
 		local name, key, anywhere, ships, inRaid = setting[1], setting[2], setting[3], setting[4], setting[5]
 		local off = setting[6] or "0"
@@ -490,35 +459,37 @@ local function Gone(unit)
 	local nameplate = C_NamePlate.GetNamePlateForUnit(unit)
 	if nameplate then
 		Where.LetGo(nameplate, unit)
-		heard[nameplate], ticked[nameplate] = nil, nil
+		heard[nameplate] = nil
+		if Whose then Whose.Gone(nameplate) end
 	end
+	return nameplate
 end
 
 local HANDLERS = {
 	UNIT_COMBAT = Combat,
 	COMBAT_TEXT_UPDATE = CombatText,
 	GROUP_ROSTER_UPDATE = Engine,
+	CVAR_UPDATE = function(name)
+		if name == ENEMIES then Engine() end
+	end,
 	PLAYER_ENTERING_WORLD = function()
 		Engine()
 		Listen()
 	end,
 	-- Nameplates are pooled, so a new unit mustn't inherit the last one's lanes.
-	NAME_PLATE_UNIT_ADDED = Gone,
+	NAME_PLATE_UNIT_ADDED = function(unit)
+		local nameplate = Gone(unit)
+		if nameplate then Where.Reuse(nameplate, unit) end
+	end,
 	NAME_PLATE_UNIT_REMOVED = Gone,
-	-- Your acts, for telling your own hits apart (Mine).
-	PLAYER_SWING = function(_, kind)
-		local now = GetTime()
-		if kind == Enum.PlayerSwingType.Ranged then Act(now + MINE.shot, 1, 0, 0) else Act(now + MINE.melee, 2, 0, 0) end
-	end,
-	UNIT_SPELLCAST_SUCCEEDED = function()
-		local now = GetTime()
-		Act(now + MINE.cast, 1, now + MINE.wide, MINE.most)
-	end,
-	UNIT_SPELLCAST_CHANNEL_START = function() channelling, channelAt = true, 0 end,
-	UNIT_SPELLCAST_CHANNEL_STOP = function() channelling = false end,
 	UNIT_PET = Engine,   -- a pet came or went, which changes who shows its hits
 }
-local MY = { UNIT_SPELLCAST_SUCCEEDED = true, UNIT_SPELLCAST_CHANNEL_START = true, UNIT_SPELLCAST_CHANNEL_STOP = true, UNIT_PET = true }
+local MY = { UNIT_PET = true }
+-- Your acts and your combat log, for telling your hits apart.
+if Whose then
+	for event, handler in pairs(Whose.HANDLERS) do HANDLERS[event] = handler end
+	for event in pairs(Whose.MY) do MY[event] = true end
+end
 
 function F.Start()
 	local events = CreateFrame("Frame")

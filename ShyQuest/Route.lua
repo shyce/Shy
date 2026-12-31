@@ -5999,6 +5999,7 @@ end
 
 -- Returns a stop's title, its lines, and where it is ("inside The Deadmines") if a distance wouldn't say enough.
 function R.Describe(stop)
+	if stop.staged then return stop.title, stop.lines end   -- Staged.lua
 	if stop.kind == "guide" then
 		-- Title: the step's NPC, else the first open line of the task its position is for.
 		local view, lines, title, own = stop.view, {}, nil, nil
@@ -6113,6 +6114,37 @@ function R.Take(stop, taken)
 	if ns.ApplyPins then ns.ApplyPins(true) end
 end
 
+-- What you chose to go to outside of your guide and Plan.lua's route: returns a function that undoes it, or nil.
+-- `leading`: only an errand that leads the route now.
+function R.LetGoChosen(leading)
+	local heading = R.Heading()
+	local errand = heading and heading.kind == "errand" and not heading.urgent and heading or nil
+	local led = R.errandLed
+	if led and (not leading or errand and errand.errand == led) then
+		return function() R.Take({ kind = "errand", errand = led }, false) end
+	end
+	if errand and errand.yours and errand.letGo then return errand.letGo end
+	if leading then return nil end
+	if R.pinnedZone then
+		return function()
+			R.pinnedZone = nil
+			if ns.Arrow then ns.Arrow.Back() end
+			ns.Refresh()
+			if ns.ApplyPins then ns.ApplyPins(true) end
+		end
+	end
+	-- A quest you super-track comes first, even one your guide doesn't have.
+	if ns.Following() and heading and heading.kind ~= "guide" and heading.chosen and R.Singled() ~= 0 then
+		return function()
+			ns.char.singled = nil
+			Shy.Waypoint.Quest(0)
+			ns.Refresh()
+			if ns.ApplyPins then ns.ApplyPins(true) end
+		end
+	end
+	return nil
+end
+
 -- What R.Go would do with a quest or zone stop:
 --   "heading"  only point the arrow, since the route already leads there
 --   "mine"     take it off the player's route
@@ -6170,10 +6202,13 @@ function R.Go(stop)
 	R.pinnedZone = nil
 	local action = R.PickOf(stop)
 	if not action then return end
-	local function Point()
+	-- mine: its stop on the player's route. The arrow's target is then removed together with it.
+	local function Point(mine)
 		if action.kind ~= "pickup" then
 			quiet = action.id
 			Shy.Waypoint.Quest(action.id)
+		elseif mine then
+			Waypoint(stop, ns.Plan.Owner(mine), function() ns.Plan.Unpick(action.id) end)
 		else
 			Waypoint(stop)
 		end
@@ -6197,7 +6232,7 @@ function R.Go(stop)
 		ns.Plan.Pick(action.id, { map = stop.map, x = stop.x, y = stop.y, title = action.title or R.Describe(stop), where = where },
 			action.kind == "pickup")
 		local first = ns.Plan.List()[1]
-		if first and first.quest == action.id then Point() end
+		if first and first.quest == action.id then Point(first) end
 	else
 		-- No position, like inside a dungeon. It can't be on the player's route, so single it out.
 		Choose(action.id)
@@ -6208,10 +6243,16 @@ end
 -- Forgetting kept journeys
 -- They're wrong once a flight point is learned ("flights"), the player gets water walking or slow fall ("moves"), the
 -- roads setting ("roads") or the player's speed changes ("pace"), or ShyWay is switched on or off ("way"). Then those
--- that can change the route's stops also build it again.
+-- that can change the route's stops also build it again. So does dying or coming back, which is sent as "moves".
+R.wasDead = false   -- whether the player was dead at the last "moves"
 Shy:On("SHY_TERRAIN", function(why)
 	if why == "flights" or why == "moves" or why == "roads" or why == "pace" or why == "way" then R.Forget() end
-	if why == "flights" or why == "pace" or why == "way" then ns.RefreshRoute() end
+	local died = false
+	if why == "moves" then
+		local dead = UnitIsDeadOrGhost("player") == true
+		died, R.wasDead = dead ~= R.wasDead, dead
+	end
+	if died or why == "flights" or why == "pace" or why == "way" then ns.RefreshRoute() end
 end)
 -- They're also wrong after a loading screen or a teleport. The position is checked once a second for that.
 R.LEAP = 500      -- yards moved in that second that mean a teleport

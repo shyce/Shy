@@ -50,13 +50,17 @@ local SHIELD_SLAM = { name = "Strike", role = "strike", what = "Shield Slam, or 
 local REND = { name = "Rend", what = "Rend", SHOW, ATTACK, "/cast [stance:3] {2457}; {772}" }
 local HAMSTRING = { name = "Slow", role = "slow", what = "Hamstring", SHOW, ATTACK, "/cast [stance:1/3] {1715}; {2457}" }
 local SHIELD_TAUNT = { name = "Taunt", role = "taunt", what = "Taunt what's under your mouse, or your target. Mocking Blow in Battle Stance",
-	SHOW, "/cast [stance:2,@mouseover,harm,nodead][stance:2] {355}; [stance:1] {694}; {71}" }
+	SHOW, "/cast [stance:2,@mouseover,harm,nodead][stance:2] {355}; [stance:1,known:{694}] {694}; {71}" }
+-- Before Bloodrage at 10 only Charge is left in a fight. The macro stops before casting it, which would only give an error,
+-- but the key still shows its icon.
 -- Without a shield there's no Defensive Stance to go back to. Charge from Battle, Intercept from Berserker.
 local DAMAGE_CHARGE = { name = "Charge", role = "charge", what = "Charge, with Bloodrage. Intercept in a fight from 30",
-	SHOW, "/cast [nocombat,stance:1] {100}; [nocombat] {2457}; [stance:3] {20252}; [known:{20252}] {2458}", "/cast [combat] {2687}" }
+	SHOW, "/stopmacro [combat,noknown:2687]",
+	"/cast [nocombat,stance:1][combat,noknown:2687] {100}; [nocombat] {2457}; [stance:3] {20252}; [known:{20252}] {2458}", "/cast [combat] {2687}" }
 -- A shield never leaves Defensive Stance in combat. No Intercept, so a second press can't cost you your block.
 local SHIELD_CHARGE = { name = "Charge", role = "charge", what = "Charge, then back to Defensive Stance with Bloodrage",
-	SHOW, "/cast [nocombat,stance:1][nocombat,stance:2,known:{1310317}] {100}; [nocombat] {2457}",
+	SHOW, "/stopmacro [combat,noknown:71,noknown:2687]",
+	"/cast [nocombat,stance:1][nocombat,stance:2,known:1310317][noknown:71,noknown:2687] {100}; [nocombat] {2457}",
 	"/cast [combat,nostance:2] {71}", "/cast [combat] {2687}" }
 
 local JOBS = {
@@ -70,11 +74,11 @@ local JOBS = {
 		-- In PvP every runner needs Hamstring, so it takes Q and Rend moves to Shift + Q.
 		by = { arms = REND, fury = REND, armspvp = HAMSTRING } },
 	{ name = "Counter", role = "counter", key = "E", asdf = "E", what = "Revenge. Overpower in Battle Stance, Whirlwind in Berserker",
-		SHOW, ATTACK, "/cast [stance:1] {7384}; [stance:3] {1680}; {6572}",
+		SHOW, ATTACK, "/cast [stance:1] {7384}; [stance:3,known:{1680}] {1680}; [stance:2,known:{6572}] {6572}; {7384}",
 		-- Fury lives in Berserker Stance, so its key shows Whirlwind first. A stance's ability counts only once learned
 		-- (Revenge at 14, Whirlwind at 36). Until then the key shows Overpower, not a blank.
 		by = { fury = { name = "Counter", role = "counter", what = "Whirlwind in Berserker Stance. Overpower in Battle, Revenge in Defensive",
-				SHOW, ATTACK, "/cast [stance:3,known:{1680}] {1680}; [nostance:2] {7384}; {6572}" },
+				SHOW, ATTACK, "/cast [stance:3,known:{1680}] {1680}; [nostance:2] {7384}; [known:{6572}] {6572}; {7384}" },
 			protsolo = { name = "Counter", role = "counter", what = "Revenge. Overpower in Battle Stance, Whirlwind in Berserker",
 				SHOW, ATTACK, "/cast [stance:2,known:{6572}] {6572}; [stance:3,known:{1680}] {1680}; {7384}" },
 			prot = { name = "Counter", role = "counter", what = "Revenge. Overpower in Battle Stance, Whirlwind in Berserker",
@@ -84,7 +88,7 @@ local JOBS = {
 	{ name = "Clap", key = "T", asdf = "T", what = "Thunder Clap",
 		SHOW, "/cast [stance:3] {2457}; {6343}" },
 	{ name = "Taunt", role = "taunt", key = "Z", asdf = "Z", what = "Taunt what's under your mouse, or your target. Mocking Blow in Battle Stance",
-		SHOW, "/cast [stance:1] {694}; [stance:2,@mouseover,harm,nodead][stance:2] {355}; {71}",
+		SHOW, "/cast [stance:1,known:{694}] {694}; [stance:2,@mouseover,harm,nodead][stance:2] {355}; {71}",
 		-- A two-hander or two weapons never taunt, so they get no key.
 		by = { protsolo = SHIELD_TAUNT, prot = SHIELD_TAUNT, arms = false, armspvp = false, fury = false } },
 	{ name = "Charge", role = "charge", key = "C", asdf = "C", what = "Charge, then back to Defensive Stance with Bloodrage. Intercept in a fight from 30",
@@ -126,7 +130,7 @@ local JOBS = {
 		SHOW, ATTACK, "/cast {12809}",
 		by = Damage({ name = "Piercing Howl", what = "Piercing Howl", SHOW, "/cast {12323}" }) },
 	{ name = "Wall", role = "wall", key = "4", asdf = "4", spare = "MULTIACTIONBAR4BUTTON4", stay = true, what = "Shield Wall. Retaliation in Battle Stance, Recklessness in Berserker",
-		SHOW, "/cast [stance:1] {20230}; [stance:3] {1719}; {871}",
+		SHOW, "/cast [stance:1] {20230}; [stance:3,known:{1719}] {1719}; [stance:2,known:{871}] {871}; {20230}",
 		-- A shield's wall is Shield Wall from 28. It's Defensive Stance's, so the first press takes you there.
 		-- A two-hander or two weapons get Retaliation, or Recklessness in Berserker Stance once learned.
 		by = { protsolo = { name = "Wall", role = "wall", what = "Shield Wall", SHOW, "/cast [stance:2] {871}; {71}" },
@@ -174,7 +178,7 @@ local JOBS = {
 		by = Damage(false) },
 	-- Disarm needs Defensive Stance and the key never changes stance, so a two-hander or two weapons get none.
 	{ name = "Disarm", key = "SHIFT-D", asdf = "SHIFT-D", stay = true, what = "Disarm, in Defensive Stance",
-		SHOW, "/cast [stance:2] {676}",
+		SHOW .. " {676}", "/cast [stance:2] {676}",
 		by = Damage(false) },
 	-- A rare last resort when too many are on you. A slip sends a pack running into more, so it's on Shift and the
 	-- far thumb button.

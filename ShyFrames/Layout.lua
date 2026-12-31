@@ -94,8 +94,9 @@ L.LAYOUTS = {
 		width = 150, height = 50,
 		pad = { top = 3, side = 3, bottom = 3 },
 		portrait = true,
-		nameLimit = 10,
-		first = true,        -- first name only
+		first = true,        -- names are fitted to the width, in the same form in every cell of the group (P.Agree)
+		inset = 0.1,         -- instead of L.RING.inset: the bar is high enough for a first name over a surname
+		folds = { 106, 23 }, -- a health bar narrower and at least as tall as this has its number on a second line
 		short = true,        -- health shows only what's missing
 		role = true,         -- the role leads the name
 		powerLine = true,    -- power is a line in its kind's color, with no text
@@ -117,12 +118,9 @@ L.LAYOUTS = {
 		},
 	},
 	-- A cell of the healing grid. ShyBuffs uses the health bar's foot (L.GRID).
-	-- A name gets five letters, which fit beside "-3200" in the game's letter widths. Seven would let "Borin" become
-	-- "Bo..." next to the number. A name cut at a letter still reads as a name. Three dots read as broken.
 	grid = {
 		width = 88, height = 50,
 		pad = { top = 3, side = 3, bottom = 3 },
-		nameLimit = 5,
 		first = true,
 		short = true,
 		role = true,
@@ -147,13 +145,12 @@ L.LAYOUTS = {
 		},
 	},
 	-- A raid member: the healing grid's cell, sized for forty. ShyBuffs uses the health bar's foot (L.RAID.room).
-	-- L.RaidCell sets its size and how many letters fit. A tank or healer sign leads the name. Main tank or main
-	-- assist wins over it. Marks stay inside the cell because a neighbour is a seam away.
+	-- L.RaidCell sets its size and where the texts are. A tank or healer sign has a fixed place, so every name starts at
+	-- the same one. Main tank or main assist wins over it. Marks stay inside the cell because a neighbour is a seam away.
 	raid = {
 		width = 98, height = 44,
 		pad = { top = 3, side = 3, bottom = 3 },
-		nameLimit = 6,
-		first = true,
+		first = "cell",      -- the first name alone, fitted to the width (Plate:FitCell)
 		short = true,
 		role = true,
 		roles = { TANK = true, HEALER = true },
@@ -161,8 +158,6 @@ L.LAYOUTS = {
 		signals = true,
 		cell = true,         -- one of many: raid marks, no combo points, an outline on your target
 		inside = 2,          -- marks keep this far in from the edges
-		led = { points = 2, gap = 1 },   -- a name after an icon is this much smaller, and this far from it
-		lift = 8,
 		smooth = true,
 		bars = {
 			{ id = "health", size = 36 },
@@ -175,14 +170,14 @@ L.LAYOUTS = {
 		marks = {
 			{ id = "raidTarget", location = "edge_bottom", position = 3, size = 0.8, stand = -7 },
 			{ id = "masterLooter", location = "edge_bottom", position = 33, size = 0.6, stand = -7 },
-			{ id = "readyCheck", location = "center", position = 5, size = 1.2 },
+			-- At the right end, where a name never reaches. L.RaidCell sets its size and `line`.
+			{ id = "readyCheck", location = "edge_right", position = 5, size = 1.2 },
 		},
 	},
 	raidpet = {
 		width = 98, height = 20,
 		pad = { top = 3, side = 3, bottom = 3 },
-		nameLimit = 6,
-		first = true,
+		first = "cell",
 		short = true,
 		signals = true,
 		cell = true,
@@ -709,56 +704,88 @@ end
 
 -- The raid (Raid.lua). `cell` matches the game's default raid frames. `least` and `most` bound the size (`most` is the
 -- game's). `seam` is the gap between cells. A pet cell is `pet` of its owner's height. `room` is what ShyBuffs marks
--- in the health bar's foot, as L.GRID with a seat fewer and a little smaller. `letter` is about a name letter's
--- width and `words` what the rest of the top line takes. They count how many letters fit. A cell `tall` or taller
--- gets the full name size.
+-- in the health bar's foot, as L.GRID with a seat fewer and a little smaller. L.RaidCell sets its `scale`.
 L.RAID = { cell = { 98, 44 }, least = { 52, 26 }, most = { 144, 72 }, group = 5, groups = 8, seam = 2, pet = 0.5,
-	room = { seats = 3, mark = 11, gap = 1, hair = 2, harm = 14, foot = 2, ends = 2 },
-	letter = 6, words = 46, tall = 38, low = 30,
-	-- From `lines` tall, missing health is on a second line and a name gets the whole width. Under `loose` tall both are
-	-- smaller, so the number stays above the marks in the foot. `top`: from the bar's top to the name's capitals.
-	-- `apart`: between the two lines. `cap`: a capital's height as a factor of the font size. `icon`: a role icon with
-	-- its gap.
-	lines = 42, loose = 46, top = 2.5, apart = 2, cap = 0.8, icon = 11,
-	-- Narrower than `narrow` on one line, a cell has no room for a role icon, and thousands are short ("-3k").
-	narrow = 70,
+	room = { seats = 3, mark = 11, gap = 1, hair = 2, harm = 14, foot = 2, ends = 2, scale = 1 },
+	-- From `wide` on, the name and the missing health share one line, after a `gutter` that holds the role icon (`sign`:
+	-- its size). A narrower cell has the health on a second line, and its role icon there too.
+	wide = 88, gutter = 11, sign = 9,
+	-- From `tall` on the texts have their full size, and from `low` on the middle one.
+	tall = 38, low = 30,
+	-- top, apart: the least and the most room over a name, between two lines and over the marks. cap: a figure's height as
+	-- a factor of the font size.
+	top = 1, apart = 5, cap = 0.72,
+	-- The marks have their full size over a health bar `full` tall and in a wide cell. narrow: their most in a narrow one.
+	marks = { full = 40, least = 0.6, narrow = 0.7 },
+	-- ready: the most size of the ready check mark, as a factor of L.MARK.
+	ready = 1.2,
 	-- The least width in a place written for a layout (ShyDock's Data/Places.lua). The narrowest screens need it.
 	tight = 47 }
 
--- Sizes the raid's cells and their pets' cells. Sets the name size, the most letters of a name (Plate:CutName takes off
--- what doesn't fit), and where the texts are. Bumps `stamp` so a plate letters itself again (Plate:Arrange). Sets on the
--- layout:
---   lift   the name's height above the health bar's middle
---   under  the same for missing health on a second line, nil on one line
---   brief  one line in a narrow cell (R.narrow)
+-- The height of a name's capitals at a layout's font size. Plate.lua replaces this estimate with the measured height.
+function L.Capitals(size) return size * L.RAID.cap end
+
+L.PET_LEAST = 16   -- the least height of a raid pet's cell
+-- The height of a raid pet's cell under members' cells of this height.
+function L.PetHeight(height) return math.max(L.PET_LEAST, math.floor(height * L.RAID.pet + 0.5)) end
+
+-- Sizes the raid's cells and their pets' cells. Sets the texts' sizes and places, the same in every cell of the raid.
+-- Bumps `stamp` so a plate letters itself again (Plate:Arrange). Sets on the layout:
+--   line    how far the name's middle is below the health bar's top. From the top, because a power line makes some
+--           cells' bars shorter
+--   second  the same for missing health on a second line, nil on one line
+--   gutter  the room before every name, for the role icon. nil: the icon is on the second line
+--   clear   the room kept at the right end of the second line, for the debuff in a low cell's foot
+--   brief   a low, narrow cell: no role icon, short words
 function L.RaidCell(width, height)
 	local R, cell, pet = L.RAID, L.LAYOUTS.raid, L.LAYOUTS.raidpet
-	if cell.width == width and cell.height == height then return end
-	cell.width, cell.height = width, height
-	local two = height >= R.lines
-	local small = two and (height < R.loose or width < R.narrow)
-	local name = not small and height >= R.tall and 13 or height >= R.low and 12 or 11
-	local number = name >= 13 and 9 or 8
+	local wide, tall = width >= R.wide, height >= R.tall
+	local name = (tall and 12 or height >= R.low and 11 or 10) + (wide and 1 or 0)
+	local caps = L.Capitals(name)
+	if cell.width == width and cell.height == height and cell.caps == caps then return end
+	cell.width, cell.height, cell.caps = width, height, caps
+	local number = tall and 9 or 8
 	cell.texts.name.size, cell.texts.health.size = name, number
-	cell.brief = not two and width < R.narrow
-	-- On one line every name gets as many letters as fit beside a role icon and the number.
-	local taken = R.words + (cell.brief and 0 or R.icon)
-	cell.nameLimit = two and 12 or math.max(3, math.min(12, math.floor((width - taken) / R.letter)))
-	local bar = height - cell.pad.top - cell.pad.bottom
-	if two then
-		-- Measured on the shorter health bar of a cell with a power line.
-		local half = (bar - cell.bars[2].size) / 2
-		cell.lift = math.floor(half - R.top - name * R.cap / 2)
-		cell.under = cell.lift - math.ceil((name + number) * R.cap / 2 + R.apart)
+	cell.brief = not wide and not tall
+	-- `whole`: the health bar of a cell without a power line. `bar`: with one.
+	local whole = height - cell.pad.top - cell.pad.bottom
+	local bar = (whole - L.SPACING) * cell.bars[1].size / (cell.bars[1].size + cell.bars[2].size)   -- as L.Bars shares it
+	local room = R.room
+	room.scale = math.max(R.marks.least, math.min(wide and 1 or R.marks.narrow, bar / R.marks.full))
+	local marks = (room.foot + room.harm) * room.scale
+	local figures = number * R.cap
+	if wide then
+		-- In the middle of a bar over a power line, or as near to it as the marks allow: your heals under the name, the
+		-- debuff under the number.
+		cell.gutter, cell.second = R.gutter, nil
+		cell.clear = 0
+		local heals = (room.foot + room.mark) * room.scale
+		cell.line = math.max(R.top + caps / 2, math.min(bar / 2, bar - heals - 1 - caps / 2, bar - marks - 1 - figures / 2))
 	else
-		cell.lift = math.floor(math.max(0, math.min(9, (bar - name) / 2 - 3)))
-		cell.under = nil
+		-- Both lines, with the room left shared over, between and under them. A low cell has none left for the marks. They
+		-- sit beside the number then: your heals before it, the debuff after it.
+		local gap = math.max(R.top, math.min(R.apart, (bar - caps - figures - (tall and marks or 0)) / 3))
+		cell.gutter = nil
+		cell.clear = tall and 0 or (room.ends + room.harm) * room.scale + 1 - L.TEXT_INSET
+		cell.line = gap + caps / 2
+		cell.second = gap + caps + gap + figures / 2
+	end
+	-- The ready check mark: beside the name in the room kept for the number, else under the name in what is left of the cell.
+	for _, mark in ipairs(cell.marks) do
+		if mark.id == "readyCheck" then
+			if wide then
+				mark.size, mark.line = R.ready, cell.pad.top + cell.line
+			else
+				local top, foot = cell.pad.top + cell.line + caps / 2, height - cell.inside
+				mark.size, mark.line = math.min(R.ready, (foot - top) / L.MARK), (top + foot) / 2
+			end
+		end
 	end
 	cell.stamp = (cell.stamp or 0) + 1
-	pet.width, pet.height = width, math.max(16, math.floor(height * R.pet + 0.5))
-	pet.nameLimit = math.max(3, math.min(12, math.floor((width - R.words) / R.letter)))
+	pet.width, pet.height = width, L.PetHeight(height)
 	pet.stamp = cell.stamp
 end
+L.RaidCell(L.RAID.cell[1], L.RAID.cell[2])
 
 function L.Pad(layout, pad)
 	return pad or layout.pad or PAD
@@ -792,7 +819,7 @@ function L.Portrait(layout, ringed, pad)
 			local foot = math.max(0, rows.art - last - L.HOUSE_LIP) * k
 			return side, 0, 0, 0, top, side * ring.house, side / 2, foot
 		end
-		return side, 0, 0, 0, math.floor(side * ring.inset + 0.5), side * ring.house, side / 2
+		return side, 0, 0, 0, math.floor(side * (layout.inset or ring.inset) + 0.5), side * ring.house, side / 2
 	end
 	local side = L.Column(layout, pad)
 	return side, pad.side, pad.top, side + L.COLUMN.seam, 0, 0, 0
@@ -871,7 +898,7 @@ local MIDDLE = { edge_top = true, edge_bottom = true, center = true }
 local CORNER_AT = {
 	edge_top = { 0.5, 0 }, edge_top_left = { 0, 0 }, edge_top_right = { 1, 0 },
 	edge_bottom = { 0.5, 1 }, edge_bottom_left = { 0, 1 }, edge_bottom_right = { 1, 1 },
-	center = { 0.5, 0.5 },
+	edge_right = { 1, 0.5 }, center = { 0.5, 0.5 },
 }
 local function ByPosition(a, b) return a.position < b.position end
 -- Reused between calls. A frame lays all its marks every time it's laid out whole.
@@ -879,7 +906,8 @@ local marking = { rows = {}, items = {}, spots = {}, out = {} }
 
 -- Marks on the edges. One alone centers on its corner or edge middle. Several run in a row from there.
 -- `present[id]` is each shown mark's aspect (width / height). `heights[id]` overrides a height. `lift[id]` raises it.
--- A def's `stand` sets a mark on the edge, that far into the frame.
+-- A def's `stand` sets a mark on the edge, that far into the frame. Its `line` is the height of the mark's middle, from the
+-- frame's top.
 -- Returns { [id] = { centerX, centerY, width, height } } from the top left, y down. The tables are reused and
 -- refilled on the next call, so read them first.
 function L.Marks(layout, width, present, heights, lift)
@@ -902,7 +930,7 @@ function L.Marks(layout, width, present, heights, lift)
 				item = {}
 				items[def.id] = item
 			end
-			item.id, item.size, item.position, item.aspect, item.stand = def.id, size, def.position, aspect, def.stand
+			item.id, item.size, item.position, item.aspect, item.stand, item.line = def.id, size, def.position, aspect, def.stand, def.line
 			row[#row + 1] = item
 		end
 	end
@@ -925,7 +953,7 @@ function L.Marks(layout, width, present, heights, lift)
 				end
 				left = x
 			end
-			local y = item.stand and atY - h / 2 + item.stand or atY
+			local y = item.line or item.stand and atY - h / 2 + item.stand or atY
 			local spot = spots[item.id]
 			if not spot then
 				spot = {}

@@ -7,8 +7,8 @@
 --
 -- Only a meter we turned on, or one you asked us to place, is moved (Ours). One you moved in Edit Mode is left alone.
 --
--- Once you've switched to such a layout, its places are the written ones (Places.Game) and nothing here is measured. The
--- rules above are for characters who were on one before that.
+-- For a new character, and once you've switched to such a layout, its places are the written ones (Places.Game) and
+-- nothing here is measured. The rules above are for characters who were on one before that.
 --
 --   M.Apply()         places it now. M.Soon() does next frame.
 --   M.Homed()         true while it's in our place, or a gamepad preset's
@@ -405,7 +405,10 @@ end
 
 -- Uses the written places of the game's layouts (Places.Game). Arrange.lua places the threat meter itself.
 local function Written(meter, box, set)
+	local rows = threat.rows
 	threat.on, threat.width, threat.rows = false, nil, set.threat.rows
+	-- At a login Arrange.lua has placed the threat meter before this, with the height for the rows known then.
+	if rows ~= threat.rows and Shy.addons.Threat and Shy.addons.Threat.Room then Shy.addons.Threat:Room() end
 	for id in pairs(QUESTS) do
 		local quests = HUD.Find(id)
 		if quests and quests.room and not quests.arranged then

@@ -461,6 +461,8 @@ function Camera(model)
 	model:FreezeAnimation(0, 0, 0)
 	model.shyAlpha = nil   -- a new model may load solid
 	SeeThrough(model)
+	-- It loaded while its frame was translucent. The frame may become solid through a fade that isn't ours.
+	if (model.shyAlpha or 1) < 1 then P.Follow() end
 end
 
 -- Reframes heads drawn at a new size: a layout or size change, or a UI scale change. Waits a frame so every scale
@@ -499,23 +501,40 @@ local function Fade(box)
 	return changed
 end
 
+-- Whether the head shows and isn't solid.
+local function Faint(box)
+	local set = box.headShown and box.heads[box.ringed and "round" or "square"]
+	return set ~= nil and set ~= false and set[1] ~= nil and (set[1].shyAlpha or 1) < 1
+end
+
 -- Runs every frame while the HUD fades (idle fade, or your frame's out-of-combat fade) and until the heads stop
--- changing.
+-- changing. While a head stays translucent it checks every CHECKS seconds, because UIParent and other parents can
+-- change their alpha without an event.
+local CHECKS = 0.1
+local waits = 0   -- seconds until the next check
 local follow = CreateFrame("Frame")
 local function Fading()
 	local hud, fader = Shy.Immersion, ns.Fader
 	return (hud ~= nil and hud.Faded ~= nil and hud.Faded() == true) or (fader ~= nil and fader.Busy())
 end
-local followed = Shy.Clocked("ShyFrames portrait fade", function()
-	local changed = false
+local followed = Shy.Clocked("ShyFrames portrait fade", function(_, elapsed)
+	waits = waits - (elapsed or CHECKS)
+	if waits > 0 then return end
+	waits = 0
+	local changed, faint = false, false
 	for _, frame in ipairs(ns.Frames and ns.Frames.list or {}) do
 		local plate = rawget(frame, "plate")   -- a plate not built yet has no head
 		local box = plate and plate.portrait
-		if box and box.col:IsShown() and Fade(box) then changed = true end
+		if box and box.col:IsShown() then
+			if Fade(box) then changed = true end
+			if Faint(box) then faint = true end
+		end
 	end
-	if not changed and not Fading() then follow:SetScript("OnUpdate", nil) end
+	if changed or Fading() then return end
+	if faint then waits = CHECKS else follow:SetScript("OnUpdate", nil) end
 end)
 function P.Follow()
+	waits = 0
 	follow:SetScript("OnUpdate", followed)
 end
 function P.Following()

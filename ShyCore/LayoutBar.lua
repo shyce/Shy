@@ -1,8 +1,11 @@
 -- Edit Mode's toolbar (`rail` in the code), always one row:
 --
---   Layout: <name>   Find a piece   Show 2   More            Undo  Redo  Reset  Revert  Done 2
+--   Layout: <name>   Show 2   More      (undo) (redo)  Done 2
 --
 -- It starts at the top center of the screen, or under a piece that's there (Bar.Spot). Any empty part drags it.
+--
+-- More has Find a piece, Revert, Reset, the grid, the keys and the Edit Mode key. Find puts a text field on the toolbar
+-- until you're done with it.
 --
 -- Changes wait until you press Done, which shows how many there are. Reset puts the whole layout back to its defaults
 -- and asks first. Revert goes back to the last save. Undo takes back both. Leaving any other way with unsaved changes
@@ -11,11 +14,8 @@
 -- If you chose the game's Edit Mode (HUD.Ours() is false), nothing waits, there's no grid, and More opens the game's
 -- Edit Mode.
 --
--- Below the toolbar is a legend of the keys that work right now, and below that a short message when there is one
--- (Bar.Say). While you drag a piece, the toolbar fades.
---
--- If the toolbar is wider than the screen, Find gets narrower, then Find, Undo and Redo, and Reset move into More, in
--- that order.
+-- While you drag a piece, the toolbar fades and the key that turns off snapping shows under it. A short message can also
+-- show there (Bar.Say).
 --
 --   Shy.HUD.Key.Text()        the key that opens Edit Mode as display text, or nil if it has none
 --   Shy.HUD.Key.Listen(done)  binds the next key pressed. Esc cancels, Delete unbinds. Calls done() at the end
@@ -34,7 +34,8 @@ local floor, ceil, max = math.floor, math.ceil, math.max
 
 -- Sizes and text.
 --   PAD, ROW     padding around the row, and its height
---   GAP, MID     space between controls, and at least this much between the left and the right group
+--   GAP, MID     space between controls, and between the left and the right group
+--   ICON         the size of the undo and redo icons
 --   IN, AFTER    padding inside a button's ends, and space between its text, count and arrow
 --   CARET        the arrow's size and vertical offset
 --   TOP, EDGE    distance from the top of the screen, and from its sides
@@ -42,16 +43,15 @@ local floor, ceil, max = math.floor, math.ceil, math.max
 --   SAID, TOLD   seconds a message stays, and seconds the saved message stays after closing
 --   BACK         alpha during a drag
 --   COUNT        the highest count shown
-local L = { PAD = 8, ROW = 24, GAP = 6, MID = 28, IN = 10, AFTER = 6, FIND = 190, FIND_LEAST = 96,
+local L = { PAD = 8, ROW = 24, GAP = 6, MID = 14, ICON = 13, IN = 10, AFTER = 6, FIND = 190, FIND_LEAST = 96,
 	CARET = { size = UI.MENU_BUTTON.caret, y = UI.MENU_BUTTON.caretY },
-	TOP = 40, EDGE = 8, OFF = 6, TRIES = 4, SAID = 4, BACK = 0.25, COUNT = 99,
+	TOP = 40, EDGE = 8, OFF = 12, TRIES = 4, SAID = 4, WARM = 0.15, BACK = 0.25, COUNT = 99,
 	NOTE = { PAD = 10, TALL = 24, OFF = 4 },
-	TAUGHT = "Click a piece to pick it. Drag it to move it.",
 	ASK = "Keep what you changed?", KEEP = "Keep", THROW = "Throw away",
 	SAVED = "Saved", TOLD = 5,
 	PRESS = "Press the key you want. Esc keeps what you have.",
 	MATCH = "Click the piece to match. Esc lets go.",
-	REVERTED = "Back to how it was.",
+	REVERT = "Revert", REVERTED = "Back to how it was.",
 	RESET = { ASK = "Reset this layout to its defaults?", YES = "Reset", NO = "Cancel",
 		SAID = "Back to the layout's defaults." } }
 
@@ -291,7 +291,7 @@ end
 ---------------------------------------------------------------------------
 -- The menus of Show and More
 ---------------------------------------------------------------------------
--- Only one menu is open at a time, and not together with the layout window. The legend and message hide meanwhile.
+-- Only one menu is open at a time, and not together with the layout window. The key hint and message hide meanwhile.
 local List = { OFF = 4 }
 Bar.List = List
 
@@ -340,7 +340,8 @@ function Bar.layout:Refresh()
 end
 
 -- Find outlines only the pieces whose names match. Enter selects the best match, and shows its group if it's hidden.
-local find = { text = "" }
+-- It's only on the toolbar while you use it: from "Find a piece" in More until the field is empty and loses focus.
+local find = { text = "", up = false }
 local function Sift(text)
 	find.text = text or ""
 	find.found, find.ranked = nil, nil
@@ -370,10 +371,26 @@ Bar.find = UI.Input(body, nil, function() return find.text end, Sift,
 	{ width = L.FIND, live = true, maxLetters = 24, placeholder = function() return "Find a piece" end })
 Bar.find:SetHeight(L.ROW)
 Bar.find.box:SetHeight(L.ROW)
-Bar.find.box:HookScript("OnEnterPressed", function(self)
+Bar.find:Hide()
+
+-- Puts the field on the toolbar and the cursor in it, or takes it off and ends the search.
+function Bar.Find(on)
+	on = on and true or false
+	if find.up == on then return end
+	find.up = on
+	if not on then
+		-- Emptied even if the search has no text yet: ClearFocus applies what is still in the field.
+		Bar.find.box:SetText("")
+		if find.text ~= "" then Sift("") end
+		Bar.find.box:ClearFocus()
+	end
+	Bar.Pending()
+	if on then Bar.find.box:SetFocus() end
+end
+
+Bar.find.box:HookScript("OnEnterPressed", function()
 	local ranked = find.ranked or {}
-	self:SetText("")
-	Sift("")
+	Bar.Find(false)
 	for _, id in ipairs(ranked) do
 		local box = HUD.Find(id)
 		if box and box.mover then
@@ -382,18 +399,10 @@ Bar.find.box:HookScript("OnEnterPressed", function(self)
 		end
 	end
 end)
-
--- Find as a submenu of More, for when the toolbar has no room for it.
-function Bar.FindItems()
-	local items = {}
-	HUD.Each(function(box)
-		if box.mover and box.id and box.title then
-			items[#items + 1] = { text = box.title, click = function() HUD.OpenAt(box) end }
-		end
-	end)
-	table.sort(items, function(a, b) return a.text < b.text end)
-	return items
-end
+Bar.find.box:HookScript("OnEscapePressed", function() Bar.Find(false) end)
+Bar.find.box:HookScript("OnEditFocusLost", function()
+	if find.text == "" then Bar.Find(false) end
+end)
 
 ---------------------------------------------------------------------------
 -- Show
@@ -444,31 +453,37 @@ local function Undo() return HUD.Undo end
 local function StepBack() if Undo() then Undo().Back() end end
 local function StepAgain() if Undo() then Undo().Again() end end
 
--- Makes the Undo or Redo button.
-local function Step(text, fn)
-	local b = Button(text, fn)
+-- Makes the Undo or Redo button. Both show the game's undo arrow, mirrored for Redo.
+local function Step(mirrored, fn)
+	local b = UI.Usable(UI.GlyphButton(body, nil, L.ROW, fn, { glyph = L.ICON }))
+	local info = C_Texture.GetAtlasInfo("common-icon-undo")
+	UI.Mipped(b.glyph, info.filename or info.file)   -- a theme with a gradient sets this file again
+	local left, right = info.leftTexCoord, info.rightTexCoord
+	if mirrored then left, right = right, left end
+	b.glyph:SetTexCoord(left, right, info.topTexCoord, info.bottomTexCoord)
+	b.glyph:SetDesaturated(true)
 	b:HookScript("OnEnter", function(self)
 		if self.step and not self.dimmed and self:IsEnabled() then UI.Tip(self, self.step) end
 	end)
 	b:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-	-- step: the tooltip ("Undo: moved Buffs"), or nil when there's nothing to undo. says: the same without "Undo:".
-	function b:SetStep(step, says)
-		self.step, self.says = step, says
+	-- step: the tooltip ("Undo: moved Buffs"), or nil when there's nothing to undo.
+	function b:SetStep(step)
+		self.step = step
 		self:SetUsable(step ~= nil)
 	end
 	b:SetStep(nil)
 	return b
 end
 
-Bar.undo = Step("Undo", StepBack)
-Bar.redo = Step("Redo", StepAgain)
+Bar.undo = Step(false, StepBack)
+Bar.redo = Step(true, StepAgain)
 
 function Bar.History()
 	local undo = Undo()
 	local back, again
 	if undo then back, again = undo.Says() end
-	Bar.undo:SetStep(back and ("Undo: " .. back) or nil, back)
-	Bar.redo:SetStep(again and ("Redo: " .. again) or nil, again)
+	Bar.undo:SetStep(back and ("Undo: " .. back) or nil)
+	Bar.redo:SetStep(again and ("Redo: " .. again) or nil)
 end
 
 -- Resets the layout without asking (Bar.AskReset asks). One undo step. Returns whether it did.
@@ -478,7 +493,6 @@ function Bar.Reset()
 	Bar.Say(L.RESET.SAID)
 	return true
 end
-Bar.reset = Button(L.RESET.YES, function() Bar.AskReset() end)
 
 ---------------------------------------------------------------------------
 -- More
@@ -497,18 +511,27 @@ function Bar.GameRow()
 		secure = { type = "macro", macrotext = written and SLASH_RELOAD1 or SLASH_EDITMODE1 } }
 end
 
--- Find, Undo, Redo and Reset are only in here while the toolbar has no room for them.
+-- The keys that work in Edit Mode, as the tooltip of the row "Set a key" (content for Shy.Hover.Show).
+local CAP = { SHIFT = "Shift", BARE = HUD.BARE.key:sub(1, 1) .. HUD.BARE.key:sub(2):lower() }
+Bar.KEYS = { title = "Keys in Edit Mode", sections = { { rows = {
+	{ text = "Move by 1", right = "Arrows" },
+	{ text = "Move by 10", right = "Shift + Arrows" },
+	{ text = "Drag without snapping", right = "Hold " .. CAP.SHIFT },
+	{ text = "Pick the piece under it", right = "Click again" },
+	{ text = "See it without outlines", right = "Hold " .. CAP.BARE },
+	{ text = "Undo", right = "Ctrl + Z" },
+	{ text = "Redo", right = "Ctrl + Y" },
+	{ text = "Done", right = "Esc" },
+} } } }
+
 function Bar.MoreItems()
 	local ours = HUD.Ours()
-	local narrow = Bar.narrow or {}
 	local items = {}
 	local function Add(item) items[#items + 1] = item end
-	if narrow.find == 0 then Add({ text = "Find a piece", items = Bar.FindItems() }) end
-	if narrow.arrows == false then
-		Add({ text = "Undo", detail = Bar.undo.says, disabled = Bar.undo.step == nil, click = StepBack })
-		Add({ text = "Redo", detail = Bar.redo.says, disabled = Bar.redo.step == nil, click = StepAgain })
-	end
-	if narrow.reset == false then Add({ text = L.RESET.YES, click = function() Bar.AskReset() end }) end
+	Add({ text = "Find a piece", click = function() Bar.Find(true) end })
+	Add({ divider = true })
+	if ours then Add({ text = L.REVERT, disabled = not Bar.Waits(), click = function() Bar.Revert() end }) end
+	Add({ text = L.RESET.YES, click = function() Bar.AskReset() end })
 	Add({ divider = true })
 	if ours then
 		local grid = Grid("shown") ~= false
@@ -530,7 +553,7 @@ function Bar.MoreItems()
 		end
 		Add({ divider = true })
 	end
-	Add({ text = "Set a key", detail = Key.Text(), click = function() Key.Listen() end })
+	Add({ text = "Set a key", detail = Key.Text(), tip = Bar.KEYS, click = function() Key.Listen() end })
 	if not ours then
 		Add({ divider = true })
 		Add(Bar.GameRow())
@@ -551,6 +574,7 @@ local function Waits()
 	if not (HUD.Ours() and editor ~= nil and editor.Own() and editor.Pending()) then return false, 0 end
 	return true, math.min(L.COUNT, editor.Waiting and editor.Waiting() or 0)
 end
+Bar.Waits = Waits
 
 -- Returns text for what a save wrote into the game's layout, or nil if nothing. wrote: { settings, places }, counts.
 function Bar.Wrote(wrote)
@@ -710,7 +734,7 @@ function Bar.Leave(after)
 	return false
 end
 
--- A second click on Reset closes the question.
+-- Asks before a reset. A second call closes the question.
 function Bar.AskReset()
 	if Ask.up and Ask.spec == Ask.RESET then
 		Ask.Close()
@@ -728,13 +752,13 @@ function Bar.done:Says(count)
 end
 
 -- Goes back to the last save. One undo step.
-Bar.revert = Button("Revert", function()
+function Bar.Revert()
 	HUD.Editor.Revert()
 	Bar.Say(L.REVERTED)
-end)
+end
 
 ---------------------------------------------------------------------------
--- The legend and the message
+-- The key hint and the message
 ---------------------------------------------------------------------------
 
 local note = CreateFrame("Frame", nil, bar)
@@ -746,64 +770,28 @@ Bar.says = UI.Text(note, "", UI.TYPE.body, false, C.text)
 Bar.says:SetPoint("LEFT", L.NOTE.PAD, 0)
 Bar.says:SetWordWrap(false)
 
--- Hints you no longer need (ShyCoreDB.layoutTaught). `pick` is set once you've selected a piece.
-local Teach = { none = {} }   -- none: a shared empty table, never written
-Bar.Teach = Teach
-local function Taught()
-	return core.db.layoutTaught or Teach.none
-end
-function Teach.Learned(what)
-	if Taught()[what] then return end
-	core.db.layoutTaught = core.db.layoutTaught or {}
-	core.db.layoutTaught[what] = true
-end
-
--- The keys the legend shows: during a drag or resize, with a piece selected, and otherwise.
-local CAP = { SHIFT = "Shift", CTRL = "Ctrl", ESC = "Esc", ARROWS = "Arrows", CLICK = "Click",
-	BARE = HUD.BARE.key:sub(1, 1) .. HUD.BARE.key:sub(2):lower() }
-Bar.LEGEND = {
-	hand = { { keys = { CAP.SHIFT }, text = "No snap" } },
-	picked = {
-		{ keys = { CAP.ARROWS }, text = "Nudge" },
-		{ keys = { CAP.SHIFT, CAP.ARROWS }, text = "Half a grid step" },
-		{ keys = { CAP.CLICK }, text = "Again for the one under" },
-		{ keys = { CAP.CTRL, "Z" }, text = "Undo" },
-		{ keys = { CAP.CTRL, "Y" }, text = "Redo" },
-	},
-	rest = {
-		{ keys = { CAP.BARE }, text = "No outlines" },
-		{ keys = { CAP.CTRL, "Z" }, text = "Undo" },
-		{ keys = { CAP.CTRL, "Y" }, text = "Redo" },
-		{ keys = { CAP.ESC }, text = "Done" },
-	},
-}
+-- The key hint during a drag or resize.
+Bar.HINT = { { keys = { CAP.SHIFT }, text = "No snap" } }
 local legend = UI.KeyLegend("editMode")
 Bar.legend = legend
 bar:HookScript("OnHide", function() legend:Hide() end)
--- Returns the Bar.LEGEND key to show now, or nil for none.
-function Bar.LegendNow()
-	if not bar:IsShown() then return nil end
-	local picker = Picker()
-	if List.Shown() or Bar.Ask.up or (picker and picker.Shown and picker.Shown()) then return nil end
-	if Bar.stepped or (HUD.InHand and HUD.InHand()) then return "hand" end
-	if Act.Selected() then return "picked" end
-	return "rest"
+-- Makes the key's textures and text shortly after the first opening, so the first drag doesn't have to.
+bar:HookScript("OnShow", function()
+	if Bar.warm then return end
+	Bar.warm = true
+	C_Timer.After(L.WARM, function()
+		if Bar.Hinting() then return end
+		legend:Say(Bar.HINT)
+		legend:Say(nil)
+	end)
+end)
+-- Whether the key hint shows now.
+function Bar.Hinting()
+	return bar:IsShown() and (Bar.stepped or (HUD.InHand ~= nil and HUD.InHand())) == true
 end
--- Updates the legend. under: whether it goes below the toolbar, worked out here if nil.
+-- Updates the key hint. under: whether it goes below the toolbar, worked out here if nil.
 function Bar.Legend(under)
-	-- Its first use waits a moment, so its frames aren't made in the same frame Edit Mode opens.
-	if not Bar.legendReady then
-		if not Bar.legendWait and Bar.LegendNow() then
-			Bar.legendWait = true
-			C_Timer.After(UI.MOTION.quick, function()
-				Bar.legendReady = true
-				Bar.Note()
-			end)
-		end
-		return
-	end
-	local now = Bar.LegendNow()
-	legend:Say(now and Bar.LEGEND[now] or nil)
+	legend:Say(Bar.Hinting() and Bar.HINT or nil)
 	if not legend:IsShown() then return end
 	if under == nil then under = not Bar.at or Bar.at[2] - (Bar.tall or 0) - L.NOTE.OFF - L.NOTE.TALL >= 0 end
 	if legend.under ~= under then
@@ -817,11 +805,10 @@ function Bar.Legend(under)
 	end
 end
 
--- Updates the legend and the message. A Bar.Say message comes first, then the key prompt, then the first hint.
+-- Updates the key hint and the message. A Bar.Say message comes before the prompt for a key.
 function Bar.Note()
 	local words, alert = Bar.said, Bar.alert
 	if not words and Key.Listening() then words = L.PRESS end
-	if not words and not Taught().pick then words = L.TAUGHT end
 	-- A menu, a question or the layout window would cover it.
 	local picker = Picker()
 	if List.Shown() or Bar.Ask.up or (picker and picker.Shown and picker.Shown()) then words = nil end
@@ -892,69 +879,41 @@ local function PutRight(widget)
 	laying.x = laying.x + widget:GetWidth() + L.GAP
 end
 
--- Returns the row's width with what's in n: find (its width, 0 if it's in More), arrows (Undo and Redo shown) and reset
--- (shown). With `place` it also places the controls.
-local function Row(n, place)
+-- Returns the row's width with Find `wide`, or without it (0). With `place` it also places the controls.
+local function Row(wide, place)
 	laying.x, laying.place = L.PAD, place == true
 	if Bar.layout:IsShown() then Put(Bar.layout, Bar.layout:GetWidth()) end
-	if n.find > 0 then Put(Bar.find, n.find) end
 	Put(Bar.show, Bar.show:GetWidth())
-	Put(Bar.more, Bar.more:GetWidth(), L.MID)
+	Put(Bar.more, Bar.more:GetWidth(), wide > 0 and L.GAP or L.MID)
+	if wide > 0 then Put(Bar.find, wide, L.MID) end
 	local left = laying.x
 	laying.x = L.PAD
 	PutRight(Bar.done)
-	PutRight(Bar.revert)
-	if n.reset then PutRight(Bar.reset) end
-	if n.arrows then
-		PutRight(Bar.redo)
-		PutRight(Bar.undo)
-	end
+	PutRight(Bar.redo)
+	PutRight(Bar.undo)
 	return left + laying.x - L.GAP
 end
 
-local GIVES = { "find", "arrows", "reset" }   -- what moves into More when the row is too wide, in this order
 -- Updates every button and lays out the row. Bar.Place then sizes and places the toolbar.
 function Bar.Lay()
-	local pending, count = Waits()
+	local _, count = Waits()
 	Bar.layout:SetShown(Picker() ~= nil)
 	if Bar.layout:IsShown() then Bar.layout:Refresh() end
 	Bar.show:Says(ShowWords())
 	Fit(Bar.more)
 	Bar.done:Says(count > 0 and tostring(count) or nil)
-	Fit(Bar.revert)
-	Fit(Bar.reset)
-	Fit(Bar.undo)
-	Fit(Bar.redo)
-	Bar.revert:SetUsable(pending)
 
 	local il, it, ir, ib = UI.BodyIn(rail)
 	local room = UIParent:GetWidth() - 2 * L.EDGE - il - ir
-	local n = Bar.narrow or {}
-	n.find, n.arrows, n.reset = L.FIND, true, true
-	local need = Row(n)
-	if need > room then
-		n.find = max(L.FIND_LEAST, L.FIND - (need - room))
-		need = Row(n)
+	local wide = find.up and L.FIND or 0
+	local need = Row(wide)
+	if wide > 0 and need > room then
+		wide = max(L.FIND_LEAST, L.FIND - (need - room))
+		need = Row(wide)
 	end
-	for _, gives in ipairs(GIVES) do
-		if need <= room then break end
-		if gives == "find" then n.find = 0 else n[gives] = false end
-		need = Row(n)
-	end
-	Bar.narrow = n
-	Bar.find:SetShown(n.find > 0)
-	if n.find > 0 then
-		Bar.find:SetWidth(n.find)
-	elseif find.text ~= "" then
-		-- Hiding Find also ends the search.
-		Bar.find.box:SetText("")
-		Bar.find.box:ClearFocus()
-		Sift("")
-	end
-	Bar.undo:SetShown(n.arrows)
-	Bar.redo:SetShown(n.arrows)
-	Bar.reset:SetShown(n.reset)
-	Row(n, true)
+	Bar.find:SetShown(wide > 0)
+	if wide > 0 then Bar.find:SetWidth(wide) end
+	Row(wide, true)
 	Bar.wide, Bar.tall = need + il + ir, L.ROW + 2 * L.PAD + it + ib
 end
 
@@ -1013,7 +972,6 @@ function Bar.Readout()
 	if box ~= Bar.picked then
 		Bar.picked = box
 		if HUD.Match then HUD.Match.End() end
-		if box then Teach.Learned("pick") end
 	end
 	Bar.History()
 	Bar.Note()
@@ -1112,8 +1070,8 @@ end)
 -- Keys, and Edit Mode opening and closing
 ---------------------------------------------------------------------------
 
--- Returns whether the key was used. Esc does one thing at a time: closes a menu, then whatever HUD.lua uses it for,
--- then the piece's panel, then Edit Mode.
+-- Returns whether the key was used. Esc does one thing at a time: closes a menu, then whatever the wrapped
+-- HUD.KeyDown uses it for, then closes the piece's panel, then clears the pick, then closes Edit Mode.
 local Keys = HUD.KeyDown
 function HUD.KeyDown(key)
 	if key == "ESCAPE" and List.Shown() then
@@ -1126,6 +1084,8 @@ function HUD.KeyDown(key)
 		local panel = HUD.Panel
 		if not Ask.up and panel and panel.Wanted and panel.Wanted() then
 			panel.Close()
+		elseif not Ask.up and HUD.Picked() then
+			HUD.Act.Select(nil)
 		else
 			Bar.Leave()
 		end
@@ -1150,16 +1110,15 @@ function HUD.Toggle()
 	return Toggle()
 end
 
-Shy:On("SHY_HUD_LAYOUT", function(on)
+Shy:On("SHY_HUD_LAYOUT", function()
+	Bar.Find(false)
 	find.index, find.found, find.ranked, find.text = nil, nil, nil, ""
-	if Bar.find.box:GetText() ~= "" then Bar.find.box:SetText("") end
 	if Key.Listening() then KeyDone() end
 	Bar.said, Bar.alert, Bar.picked = nil, nil, nil
 	Ask.Close()
 	Bar.stamp = (Bar.stamp or 0) + 1
 	Back(false)
 	List.Close()
-	if not on then Bar.find.box:ClearFocus() end
 end)
 
 ---------------------------------------------------------------------------

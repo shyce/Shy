@@ -33,6 +33,7 @@ local LOOKED = { shyquest = true, shyxp = true, ["shy.party"] = true }
 
 local base, column, look
 local up = false
+local away = false                      -- what Away returned at the last D.Show or D.Hide
 local seams = {}                        -- hairlines between docked boxes
 
 -- The header
@@ -73,6 +74,12 @@ local function ShowHead(boxes)
 	if fold then D.head:Set(fold.toggle.get()) end
 end
 
+-- Whether Edit Mode leaves the deck out: it's switched on, but there's nothing to put in it. The objectives can be in its
+-- place then. Switched off, it stays listed in Edit Mode, where you can turn it on. The gamepad layout has no deck.
+local function Away()
+	return not up and (T.db.deck == true or ns.Layout.Pad())
+end
+
 -- Shows the deck for `boxes` and returns the base. With no boxes it hides the deck and returns nil.
 function D.Show(boxes)
 	if #boxes == 0 then
@@ -81,7 +88,8 @@ function D.Show(boxes)
 	end
 	ShowHead(boxes)
 	if not up or not base:IsShown() then
-		up = true
+		up, away = true, false
+		column:Show()
 		Shy.HUD.Update(base)
 	end
 	return base
@@ -217,9 +225,16 @@ end
 
 function D.Hide()
 	for box in pairs(held) do D.Hold(box, false) end
-	if not up then return end
+	if not base then return end
+	local was = up
 	up = false
-	Shy.HUD.Update(base)
+	-- Edit Mode can show the base of a hidden deck. The panel would still have the last title and height.
+	if was then column:Hide() end
+	local gone = Away()
+	if was or away ~= gone then
+		away = gone
+		Shy.HUD.Update(base)
+	end
 end
 
 -- The folding box's menu entries, then a checkbox for each other box.
@@ -252,8 +267,7 @@ function D.Start()
 		width = Console.DECK, height = 1,
 		point = { "BOTTOMLEFT", "BOTTOM", -Console.DECK / 2, Console.PLACEHOLDER },   -- until Arrange.lua places it
 		shown = function() return up end,
-		-- The gamepad layout has no deck.
-		away = function() return not up and ns.Layout.Pad() end,
+		away = Away,
 		switch = {
 			get = function() return T.db.deck == true end,
 			set = function(on) Shy.Settings.Change("Dock", "deck", on and true or false) end,
@@ -265,6 +279,7 @@ function D.Start()
 	Shy.HUD.Manage(base, base)
 
 	column = CreateFrame("Frame", nil, base)
+	column:Hide()
 	-- With Shy.Layers, D.Hold keeps the boxes above the panel. Without, the panel goes one strata lower.
 	D.layered = Shy.Layers ~= nil and Shy.Layers.Of(base) ~= nil
 	if not D.layered then column:SetFrameStrata("LOW") end

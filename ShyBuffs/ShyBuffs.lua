@@ -17,7 +17,7 @@ local T = Shy:NewAddon(ADDON, {
 		range = { ["rows.target.most"] = { 4, 24 }, fit = { 1, 40 }, size = { 20, 44 } },
 		items = { buffsGrow = { "auto", "LEFT", "RIGHT" }, buffsWrap = { "DOWN", "UP" },
 			debuffsGrow = { "auto", "LEFT", "RIGHT" }, debuffsWrap = { "DOWN", "UP" },
-			missingGrow = { "auto", "LEFT", "RIGHT" }, missingWrap = { "DOWN", "UP" }, cureRun = { "across", "down" },
+			missingGrow = { "auto", "LEFT", "RIGHT" }, missingWrap = { "auto", "DOWN", "UP" }, cureRun = { "across", "down" },
 			remind = { "all", "group", "off" }, ["rows.target.lead"] = { "mine", "only", "all" }, ["rows.focus.lead"] = { "mine", "only", "all", "off" },
 			["rows.target.buffs"] = { "all", "magic", "off" }, ["rows.focus.buffs"] = { "all", "magic", "off" },
 			["rows.target.size"] = { "small", "normal", "large" } } },
@@ -32,7 +32,7 @@ local T = Shy:NewAddon(ADDON, {
 		debuffsGrow = "auto",
 		debuffsWrap = "DOWN",
 		missingGrow = "auto",
-		missingWrap = "DOWN",
+		missingWrap = "auto",  -- also "auto": the direction of the layout's place for them, else down
 		fadeHandles = true,    -- fade out toggle handles until hovered or tucked away
 		frames = true,
 		missing = true,        -- what you lack that someone with you can cast
@@ -203,13 +203,25 @@ function T:OnLoad()
 	end
 end
 
+-- "DOWN" was the default for the requests, so a save has it without anyone picking it. It becomes "auto" once, when a layout
+-- is picked after version 6.3.0. Until then the setting stays as it was saved.
+local function FollowLayout()
+	if T.db.wrapped or Shy.Console.NewPlaces() ~= true then return end
+	T.db.wrapped = true
+	if T.db.missingWrap ~= "DOWN" then return end
+	T.db.missingWrap = "auto"
+	if started then ns.Shelf.Apply() end
+end
+
 function T:OnComm(msg, sender, channel)
 	if started and ns.Wish then ns.Wish.Heard(msg, sender, channel) end
 end
 
 function T:OnLogin()
 	-- Runs after every addon's login, so ShyFrames has built its frames by then.
+	Shy:On("SHY_CONSOLE", FollowLayout)
 	Shy:On("SHY_LOGIN", function()
+		FollowLayout()
 		started = true
 		DressTip()
 		ns.Learn.Start()

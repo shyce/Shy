@@ -253,6 +253,11 @@ function W.Parked()
 		and menu.want ~= true and menu.level <= 0
 end
 
+-- Whether the menu is open now. Edit Mode opens it without pinning it.
+function W.Out()
+	return menu ~= nil and menu.want == true
+end
+
 -- Runs when the menu starts to open or has closed. Arrange parks the rows or brings them back.
 local function Rehang()
 	if ns.Arrange.On() then ns.Arrange.Apply("drawer") end

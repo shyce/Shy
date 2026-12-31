@@ -57,6 +57,7 @@ UI.HolidayLook({
 		{ key = "petals", label = "Petals", kind = "switch", default = true, desc = "Petals falling behind your pieces." },
 	} end,
 	bar = "gem",
+	castArt = { file = "Hearts" },
 	slot = "gilt",
 	gilt = 0,   -- the slot's gold isn't tinted in your color
 	ground = "frost",

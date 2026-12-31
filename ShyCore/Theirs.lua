@@ -33,6 +33,8 @@
 --       min, max, step, format(value)   for a slider. ends = { low, high }: texts for its ends, if the game shows no
 --                                       number
 --       items = { { value, text }, ... }   for a choice
+--       A setting for which box.hidesRow(setting) returns true is left out
+--   Shy.HUD.Theirs.DropHidden(box)             undoes the unsaved values of the settings box.hidesRow leaves out
 --   Shy.HUD.Theirs.Fixed() -> why              "preset" if settings can't be changed, else nil
 --   Shy.HUD.Theirs.Layout() -> name, preset    the layout that Save writes to
 --   Shy.HUD.Theirs.Unsaved(box) -> n           how many settings are unsaved. box nil: of all frames
@@ -598,7 +600,9 @@ function T.Rows(box, left)
 	local rule = Rule(system)
 	for _, info in ipairs(Infos(system) or {}) do
 		if Keeps(key, info) then
-			if rule and rule.show and not rule.show(Ask(box, index, key), info.setting) then
+			-- A number saved as two settings goes by the one with its hundreds.
+			local setting = info.isCompositeNumberSetting and info.compositeNumberHundredsSetting or info.setting
+			if (box.hidesRow and box.hidesRow(setting)) or (rule and rule.show and not rule.show(Ask(box, index, key), info.setting)) then
 				if left then left[info.setting] = true end
 			else
 				rows[#rows + 1] = Row(box, system, index, key, info, rule)
@@ -639,6 +643,27 @@ function T.Revert(box)
 	end
 	local saved = core.db.hud[box.id]
 	if saved and saved.x then HUD.Act.ResetPosition(box) end
+	if any then Changed(box.title) end
+end
+
+function T.DropHidden(box)
+	local system, _, key = PieceOf(box)
+	local layout = system and Read().key
+	local first = layout and S.first[layout] and S.first[layout][key]
+	if not (first and box.hidesRow) then return end
+	local any = false
+	for _, info in ipairs(Infos(system) or {}) do
+		local hundreds, ones = info.compositeNumberHundredsSetting, info.compositeNumberTensAndOnesSetting
+		local whole = info.isCompositeNumberSetting and hundreds ~= nil and ones ~= nil
+		if box.hidesRow(whole and hundreds or info.setting) then
+			if whole then
+				if first[hundreds] ~= nil then any = Put(key, hundreds, Stored(key, hundreds)) or any end
+				if first[ones] ~= nil then any = Put(key, ones, Stored(key, ones)) or any end
+			elseif first[info.setting] ~= nil then
+				any = Put(key, info.setting, Stored(key, info.setting)) or any
+			end
+		end
+	end
 	if any then Changed(box.title) end
 end
 

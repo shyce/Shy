@@ -528,6 +528,7 @@ UI.LookKind("comic", {
 	joins = true,
 	ownsFoot = true,
 	bar = "inked",
+	castArt = { file = "Dots", alpha = 0.5, dark = true, hard = true },
 	slot = "inked",
 	ground = "ink",
 	lineAlpha = 0,   -- Swipe draws the head's line

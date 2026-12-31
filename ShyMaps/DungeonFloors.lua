@@ -55,7 +55,7 @@
 --   pane:Lay(width, height)      resizes and redraws
 --   pane:Zoom(factor, x, y)      keeps x, y of the sheet in place. Defaults to the middle
 --   pane:Whole()                 zooms all the way out
---   pane:Focus(boss)             centers on a boss, if zoomed in
+--   pane:Focus(boss, asked)      centers on a boss, if zoomed in and it didn't go there last. asked: also if it did
 --   pane:Seek(name)              goes to the places of that name (J.Points) and highlights them. nil: none
 --   pane:PadZoom(factor, mark), pane:CanZoom(by), pane:Pan(right, up)   for a gamepad, details below
 --   pane.floor, pane.count       the open floor, and how many there are
@@ -89,6 +89,7 @@ local L = {
 	cell = 8,                  -- yards per cell of `hit`, the grid that says where a floor has tiles
 	ground = 0.8,              -- alpha of the sheet's background over the theme's
 	bare = 6,                  -- text margin in a room without a texture
+	past = 24,                 -- zoomed in, the map can be dragged this many units past its edges
 	most = 2,                  -- most units per yard when zoomed out. The textures have 2 pixels per yard
 	deep = 4,                  -- most zoom, times the whole floor
 	small = 1.5,               -- an under floor opens zoomed in if that makes it at least this much larger
@@ -491,14 +492,22 @@ function Floors.Entry(what)
 	return what and ("A way in: the " .. what) or "Another way in"
 end
 
--- Shows or hides the words under the entrance's mark.
-local function Caption(mark, shown)
+-- Shows or hides the words at the entrance's mark. above: over the mark, because the route starts under it. Otherwise under it.
+local function Caption(mark, shown, above)
 	if shown and not mark.caption then
-		mark.caption = UI.Words(mark, UI.NameFont(L.start), C.good)
-		mark.caption:SetPoint("TOP", mark, "BOTTOM", 0, -1)
+		mark.caption = UI.Words(mark, UI.NameFont(L.start), C.good, { world = true })
+		if above then mark.caption:SetPoint("BOTTOM", mark, "TOP", 0, 3) else mark.caption:SetPoint("TOP", mark, "BOTTOM", 0, -1) end
 		mark.caption:SetText(Floors.START:upper())
+		mark.ground = mark:CreateTexture(nil, "BACKGROUND", nil, -1)
+		mark.ground:SetTexture(Shy.MEDIA .. "Area")
+		mark.ground:SetVertexColor(0, 0, 0, 0.6)
+		mark.ground:SetPoint("TOPLEFT", mark.caption, "TOPLEFT", -16, 8)
+		mark.ground:SetPoint("BOTTOMRIGHT", mark.caption, "BOTTOMRIGHT", 16, -8)
 	end
-	if mark.caption then mark.caption:SetShown(shown) end
+	if mark.caption then
+		mark.caption:SetShown(shown)
+		mark.ground:SetShown(shown)
+	end
 end
 
 -- Creates any mark on the map: a boss, an entrance, a way, a rare or a place. The caller fills in its fields.
@@ -597,10 +606,11 @@ function Floors.Sheet(parent)
 	return pane
 end
 
--- Sizes and colors the marks. Cheap enough to run on every hover.
+-- Sizes and colors the marks. Cheap enough to run on every hover. self.grow: how much larger they are. nil: 1.
 function Floors.Paint(self)
 	local book = J.Book(self.map)
 	local plain = book and #book.bosses > L.many and L.less or L.mark
+	local grow = self.grow or 1
 	for i = 1, self.shownMarks or 0 do
 		local mark = self.marks[i]
 		local index, point = mark.index, mark.point
@@ -610,10 +620,10 @@ function Floors.Paint(self)
 		local away = mark.floor ~= self.floor and not lit
 		local size = (mark.way and L.way) or (mark.rare and L.rare) or (index and index == self.picked and L.picked)
 			or (point and (lit and L.near or L.point)) or (away and L.away) or (index and plain) or L.door
-		mark:SetSize(size, size)
+		mark:SetSize(size * grow, size * grow)
 		mark:SetAlpha(away and L.faint or 1)
 		mark.arrow:SetShown(mark.way ~= nil)
-		Caption(mark, mark.start == true)
+		Caption(mark, mark.start == true, self.grow ~= nil)
 		mark.tick:Hide()
 		Floors.Number(mark.text, mark.badge, face ~= nil)
 		if point then
@@ -633,7 +643,7 @@ function Floors.Paint(self)
 			local down = self.done ~= nil and self.done[index] == true
 			local color = (self.next == index and Shy.Theme.Accent) or (self.tones and self.tones[index]) or STEEL
 			mark.badge:Set(face, color, lit)
-			NumberSize(mark.text, away and L.number - 2 or L.number)
+			NumberSize(mark.text, away and L.number - 2 or L.number * grow)
 			-- The number is the order you meet the bosses in, not the index.
 			mark.text:SetText(down and "" or J.Step(self.map, index))
 			UI.Ink(mark.text, face and C.head or lit and GRAPHITE or color)
@@ -837,7 +847,7 @@ function Floors.Pane(parent)
 		-- Keeps the map from being dragged out of view.
 		local function Hold(c, span, room)
 			if span * k <= room then return span / 2 end
-			local half = room / 2 / k
+			local half = (room / 2 - L.past) / k
 			return math.max(half, math.min(span - half, c or span / 2))
 		end
 		pane.cx, pane.cy = Hold(pane.cx, spanW, roomW), Hold(pane.cy, spanH, roomH)
@@ -1196,8 +1206,11 @@ function Floors.Pane(parent)
 		if self.shown then Stand() end
 	end
 
-	function pane:Focus(boss)
-		if not self.shown or self.zoom <= 1 then return end
+	function pane:Focus(boss, asked)
+		-- The window opens and focuses again for every update, and the map may have been dragged since.
+		if not self.shown or self.at == boss and not asked then return end
+		self.at = boss
+		if self.zoom <= 1 then return end
 		for index, floor in ipairs(self.all) do
 			for _, spot in ipairs(self.spots[index]) do
 				if spot.index == boss then
@@ -1253,6 +1266,7 @@ function Floors.Pane(parent)
 		self.onFloor = opts.onFloor
 		-- Another floor of the same dungeon keeps the zoom.
 		if all ~= was then self.zoom, self.cx, self.cy, self.framed = 1, nil, nil, nil end
+		if all ~= was or not opts.picked then self.at = nil end
 		-- frame: Stand checks whether to zoom in on the new floor. framed: it did.
 		self.frame = self.shown ~= nil and (all ~= was or self.floor ~= wasFloor)
 		local placed

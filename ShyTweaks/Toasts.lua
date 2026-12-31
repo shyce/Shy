@@ -152,7 +152,10 @@ end
 
 -- Where ShyCore has the column's head, loot won and a level reached also take its circle for a moment.
 -- It shows the item's picture and name in quality color, or the level glyph and the level.
+-- A level is above errors, whispers and the game's messages (20), which come all the time in a fight, and below alarms.
+-- It has a separate voice, so loot won in the same moment doesn't replace it.
 local SAY = 3
+local LEVEL = { id = "toast-level", priority = 25, hold = 5 }
 local function Lifted(color)
 	return { color[1] + (1 - color[1]) * 0.3, color[2] + (1 - color[2]) * 0.3, color[3] + (1 - color[3]) * 0.3 }
 end
@@ -169,7 +172,7 @@ local function Say(kind, row, rows)
 			under = rows.total > 1 and (what .. "  ·  " .. rows.total .. " WON") or what,
 			click = function() Shy.Notices.Open("toasts.loot") end })
 	elseif kind == "level" and row.head then
-		N.Voice("toast", { priority = 15, hold = SAY, glyph = "level", color = C.hot, title = row.text, titleColor = C.text,
+		N.Voice(LEVEL.id, { priority = LEVEL.priority, hold = LEVEL.hold, seen = true, glyph = "level", color = C.hot, title = row.text, titleColor = C.text,
 			under = row.right or "", click = function() Shy.Notices.Open("toasts.level") end })
 	end
 end

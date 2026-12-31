@@ -9,6 +9,9 @@
 -- are secret, so the icons show their built-in tooltip. The switch happens right before combat
 -- (ADDON_RESTRICTION_STATE_CHANGED while "activating", and PLAYER_REGEN_DISABLED).
 --
+-- Some rows can't be read out of combat either. The game makes a container's size secret, so the position of anything
+-- anchored below one is secret too (the debuffs under the buffs). Such a row keeps its built-in tooltip (K.Native).
+--
 -- A right-click on an aura button cancels the buff and runs none of our scripts. So while Shift is held over the
 -- shelf, an invisible frame (the shield) covers it and takes the click.
 
@@ -242,7 +245,8 @@ local function Cells(rows, line, cells)
 	return cells
 end
 
--- A plan's corner on screen and the direction its icons run, in cursor units. Nil when it can't be read.
+-- A plan's corner on screen and the direction its icons run, in cursor units. Nil when it isn't on screen, false when
+-- its position is secret.
 local function Corner(plan)
 	local at = plan.at
 	local frame = at and at.frame
@@ -254,7 +258,8 @@ local function Corner(plan)
 	end
 	local x = at.right and frame:GetRight() or frame:GetLeft()
 	local y = at.top and frame:GetTop() or frame:GetBottom()
-	if issecretvalue(eff) or issecretvalue(x) or issecretvalue(y) or not (eff and x and y) then return nil end
+	if issecretvalue(eff) or issecretvalue(x) or issecretvalue(y) then return false end
+	if not (eff and x and y) then return nil end
 	local unit = eff * plan.scale   -- one of the container's units, on screen
 	return x * eff + at.x * unit, y * eff + at.y * unit, unit, plan.flow.across == "Left" and -1 or 1, plan.flow.up == "Up" and 1 or -1
 end
@@ -348,32 +353,45 @@ end
 -- The icon under the mouse: { unit, id | slot, name, left, right, top, bottom (on screen), bar }, or nil. One
 -- table, refilled on every find.
 local found = {}
+local function FindIn(plan, mx, my, cx, cy, unit, dx, dy)
+	local u, v = (mx - cx) * dx / unit, (my - cy) * dy / unit
+	local reach = plan.flow.line or REACH
+	local cells = u >= 0 and u <= reach and v >= 0 and v <= REACH and PlanCells(plan, u, v)
+	for i = 1, cells and cells.n or 0 do
+		local cell = cells[i]
+		if u >= cell.along and u <= cell.along + cell.w and v >= cell.across and v <= cell.across + cell.h then
+			local x0, x1 = cx + dx * cell.along * unit, cx + dx * (cell.along + cell.w) * unit
+			local y0, y1 = cy + dy * cell.across * unit, cy + dy * (cell.across + cell.h) * unit
+			local item, hit = cell.item, found
+			hit.unit, hit.id, hit.slot, hit.name, hit.spell = plan.unit, item.auraInstanceID, item.slot, item.name, item.spellId
+			hit.harm = item.isHarmful
+			hit.timed = item.slot ~= nil or (item.duration ~= nil and item.duration > 0)
+			hit.left, hit.right, hit.bottom, hit.top = math.min(x0, x1), math.max(x0, x1), math.min(y0, y1), math.max(y0, y1)
+			hit.bar, hit.down, hit.rightward = cell.w > 3 * cell.h, dy < 0, dx > 0
+			return hit
+		end
+	end
+end
+-- Also sets which containers keep their built-in tooltip: the ones whose position or auras can't be read. Every shown
+-- container is checked each time, because the game reads the anchor only as the mouse enters an icon.
 local function Find()
 	local mx, my = GetCursorPosition()
-	for _, plan in pairs(K.Plans()) do
+	local hit
+	last.native = 0
+	for c, plan in pairs(K.Plans()) do
 		if plan.on and plan.unit then
 			local cx, cy, unit, dx, dy = Corner(plan)
-			if cx then
-				local u, v = (mx - cx) * dx / unit, (my - cy) * dy / unit
-				local reach = plan.flow.line or REACH
-				local cells = u >= 0 and u <= reach and v >= 0 and v <= REACH and PlanCells(plan, u, v)
-				for i = 1, cells and cells.n or 0 do
-					local cell = cells[i]
-					if u >= cell.along and u <= cell.along + cell.w and v >= cell.across and v <= cell.across + cell.h then
-						local x0, x1 = cx + dx * cell.along * unit, cx + dx * (cell.along + cell.w) * unit
-						local y0, y1 = cy + dy * cell.across * unit, cy + dy * (cell.across + cell.h) * unit
-						local item, hit = cell.item, found
-						hit.unit, hit.id, hit.slot, hit.name, hit.spell = plan.unit, item.auraInstanceID, item.slot, item.name, item.spellId
-						hit.harm = item.isHarmful
-						hit.timed = item.slot ~= nil or (item.duration ~= nil and item.duration > 0)
-						hit.left, hit.right, hit.bottom, hit.top = math.min(x0, x1), math.max(x0, x1), math.min(y0, y1), math.max(y0, y1)
-						hit.bar, hit.down, hit.rightward = cell.w > 3 * cell.h, dy < 0, dx > 0
-						return hit
-					end
-				end
+			if cx and not hit then hit = FindIn(plan, mx, my, cx, cy, unit, dx, dy) end
+			if cx ~= nil then
+				local kept = worked[plan]
+				local native = cx == false or (kept ~= nil and kept.readable == false)
+				if native then last.native = last.native + 1 end
+				-- Styling that waited for combat is due now, since this tooltip can show before it.
+				if K.Native(c, native) and native and ns.TipDue then ns.TipDue() end
 			end
 		end
 	end
+	return hit
 end
 
 local function Drop()
@@ -558,7 +576,8 @@ local function Shield()
 	if not box or shield then return end
 	shield = CreateFrame("Frame", nil, UIParent)
 	shield:SetAllPoints(box)
-	shield:SetFrameStrata("HIGH")
+	shield:SetFrameStrata("LOW")   -- the strata of the icons it covers, so that it takes no clicks from a window
+	shield:SetFrameLevel(5000)     -- above the icons and their buttons
 	shield:EnableMouse(true)
 	shield:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" then
@@ -613,6 +632,7 @@ function C.Report()
 	for _ in pairs(K.Plans()) do count = count + 1 end
 	Say("Buff tooltips: " .. (ticker and "watching" or "not started") .. ", " .. looks .. " looks, " .. count .. " rows of icons known.")
 	Say("The icons' built-in tooltip: " .. (K.Owning() and "put away (ours shows instead)" or "in place (a fight, or not yet taken)") .. ".")
+	if (last.native or 0) > 0 then Say(last.native .. " rows can't be read and keep the built-in tooltip.") end
 	if last.refused and last.refused > 0 then Say(last.refused .. " icons refused to give their tooltip up.") end
 	if last.kept and last.kept > 0 then Say(last.kept .. " icons could not have their tooltip back for the last fight.") end
 	if looks > 0 then

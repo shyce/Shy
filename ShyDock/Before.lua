@@ -20,6 +20,21 @@ function PL.Load()
 	end
 end
 
+-- Calls fn(...) with the old rules on or off just for that call, and returns its results.
+-- PL.asked: true during such a call.
+local function Back(old, asked, ok, ...)
+	PL.old, PL.asked = old, asked
+	PL.Forget()
+	if not ok then error((...), 0) end
+	return ...
+end
+function PL.As(old, fn, ...)
+	local was, asked = PL.old, PL.asked
+	PL.old, PL.asked = old or nil, true
+	PL.Forget()
+	return Back(was, asked, pcall(fn, ...))
+end
+
 -- Call it when a layout is picked. Ends the use of the old rules.
 -- yours: the player's version of the layout, when that is what was picked (L.Yours). One without written places (`set`)
 -- was made on the old rules and looks the same only on them, so it turns them on again.

@@ -88,8 +88,21 @@ end
 local function Seat(button, r, row)
 	local right = row.side == "RIGHT"
 	local inset = K.Whole(button, row.inset) / row.scale
-	K.Place(row.c, button, right and "TOPRIGHT" or "TOPLEFT", right and -inset or inset,
-		K.Whole(button, row.lift + r.foot) / row.scale)
+	local y = K.Whole(button, row.lift + r.foot)
+	if row.base then row.step = K.Whole(button, row.lift + r.combo + r.foot) - y end
+	K.Place(row.c, row.base or button, right and "TOPRIGHT" or "TOPLEFT", right and -inset or inset, y / row.scale)
+end
+
+-- The frame a target's row is anchored to when your class builds combo points: the unit frame's top edge, or
+-- `row.step` above it while the combo point housing shows (Raise). The container is only touched out of combat, but
+-- this is a plain frame that nothing protected is anchored to, so it can move in combat.
+local function Base(button)
+	local base = CreateFrame("Frame", nil, button)
+	base:SetHeight(1)
+	base:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
+	base:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, 0)
+	base.y = 0
+	return base
 end
 
 -- How a kind of row is shaped (T.db.rows), and the size and line count that gives it.
@@ -125,10 +138,8 @@ end
 -- Your target's or focus's row. An unwanted group is switched off, never left with zero room.
 local function Aimed(kind)
 	return function(unit, button, r)
-		-- On a rogue's or druid's target the combo points take the frame's edge, so the rows sit on their housing.
-		local lift = kind == "target" and r.stacked and r.combo or 0
 		local caps = {}
-		local row = Row(button, r, kind, lift, r.lines, function(row) return button:GetWidth() - row.inset - r.ends end,
+		local row = Row(button, r, kind, 0, r.lines, function(row) return button:GetWidth() - row.inset - r.ends end,
 			function(cols, row)
 				local shape = Shape(kind)
 				local room = row.lines * cols
@@ -145,8 +156,9 @@ local function Aimed(kind)
 		K.AddGroup(row.c, "mine", "HARMFUL|PLAYER", Group(r, { most = math.max(1, most.mine), time = "in", harm = true, mine = true }))
 		K.AddGroup(row.c, "theirs", "HARMFUL|!PLAYER", Group(r, { most = math.max(1, most.theirs), time = "in", harm = true }))
 		-- "All in order" is a separate group, built the first time it's needed (Dress).
+		if kind == "target" and r.stacked then row.base = Base(button) end
 		Seat(button, r, row)
-		return { room = Room(r, lift, r.lines), list = { row } }
+		return { room = Room(r, 0, r.lines), list = { row } }
 	end
 end
 BUILD.target, BUILD.focus = Aimed("target"), Aimed("focus")
@@ -176,6 +188,29 @@ end
 local waiting = {}   -- unit -> { kind, button }: rows not made yet
 local built = false
 local Fitted         -- defined below: fits every row to its frame, shown or not, and draws the test party
+local Refit          -- defined below: fits the rows to their frames' current sizes
+
+-- Moves the target's row onto the combo point housing while that shows, else to the frame's edge. The band covers
+-- both. Safe in combat.
+local function Raise()
+	local made = rows.target
+	local row = made and made.list[1]
+	local base = row and row.base
+	if not base then return end
+	local up = frames:ComboShown()
+	local y = up and row.step or 0
+	if base.y == y then return end
+	if InCombatLockdown() and base:IsProtected() then
+		ns.WhenFree("plates-fit", Refit)
+		return
+	end
+	base.y = y
+	base:SetPoint("TOPLEFT", made.button, "TOPLEFT", 0, y)
+	base:SetPoint("TOPRIGHT", made.button, "TOPRIGHT", 0, y)
+	bands.target:SetHeight(made.room + (up and frames:Riser().combo or 0))
+	-- The icons moved under a still mouse.
+	if ns.Caster and ns.Caster.Stir then ns.Caster.Stir() end
+end
 
 local function Make(unit, kind, button, r)
 	local made = BUILD[kind](unit, button, r)
@@ -185,6 +220,7 @@ local function Make(unit, kind, button, r)
 	band:SetHeight(made.room)
 	bands[unit] = band
 	P.Band(unit, made.list[1].lift - made.list[1].rise)
+	if unit == "target" then Raise() end
 end
 
 -- Builds the rows still waiting: `unit`'s, every one of `kind`, or all. Then fits them all together. Out of combat.
@@ -359,7 +395,7 @@ function P.Example(unit)
 	return rows[unit] and rows[unit].example
 end
 
-local function Refit()
+function Refit()
 	if not next(rows) then return end
 	local r = frames:Riser()
 	for unit, made in pairs(rows) do
@@ -385,6 +421,7 @@ local function Refit()
 		Dress(made, r)
 		P.Band(unit, -drop)
 	end
+	Raise()
 	Examples()
 end
 
@@ -474,6 +511,7 @@ function P.Start()
 		-- A seat the test party held may belong to a real player now, or be empty.
 		if event == "GROUP_ROSTER_UPDATE" then Examples() end
 	end)
+	Shy:On("SHY_COMBO", Raise)
 	Shy:On("SHY_BUFFS_NEVER", function() ns.WhenFree("plates-fit", Refit) end)
 	-- SHY_FRAMES_FIT and SHY_FRAMES fire together when the party is laid out, so we fit once, on the next frame.
 	local due = false

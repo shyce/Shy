@@ -99,13 +99,86 @@ local function Died(nameplate, unit)
 	return dead == true
 end
 
+-- One unit's time on a nameplate frame, since the frames are pooled: { nameplate, guid, gone, pair, died, reused, was }.
+-- A hit can be drawn some time after it's reported, or be reported after its nameplate is gone. A melee killing blow
+-- usually is. Then its number goes where the nameplate last was. gone: when the nameplate was removed. pair: its lanes from then on.
+-- reused: the frame shows another unit by now. was: the life of the same unit on the nameplate it had before, since a
+-- dying mob often gets a new one.
+local lives = {}     -- nameplate -> the life of the unit it shows
+local ended = {}     -- nameplate -> the life before that
+local SWAP = 0.15    -- seconds between a mob losing its nameplate and getting another one
+local LATE = 1.5     -- seconds after a nameplate is gone in which a hit on its unit can still be reported
+
+function W.Life(nameplate)
+	if not nameplate or nameplate:IsForbidden() then return nil end
+	local life = lives[nameplate]
+	if not life then
+		life = { nameplate = nameplate }
+		local unit = nameplate.unitToken   -- set by Blizzard's nameplate code
+		if type(unit) == "string" and not issecretvalue(unit) then life.guid = UnitGUID(unit) end
+		lives[nameplate] = life
+	end
+	return life
+end
+
+-- The lanes for a hit on this life.
+function W.Of(life)
+	if not life.gone then return W.Plate(life.nameplate) end
+	if not life.reused then return life.pair end
+	local gain = W.You().gain
+	return { hurt = gain, heal = gain }
+end
+
+-- The life that ended lately whose unit has this GUID. A secret GUID can't be compared, so it's never found.
+function W.Lately(guid)
+	if guid == nil or issecretvalue(guid) then return nil end
+	local now = GetTime()
+	for _, life in pairs(ended) do
+		if now - life.gone <= LATE and life.guid ~= nil and not issecretvalue(life.guid) and life.guid == guid then return life end
+	end
+end
+
+-- The life that ended just now. For a secret GUID, when only the time tells that a new nameplate shows the same unit.
+local function JustGone()
+	local now, newest = GetTime(), nil
+	for _, life in pairs(ended) do
+		if now - life.gone <= SWAP and issecretvalue(life.guid) and (not newest or life.gone > newest.gone) then newest = life end
+	end
+	return newest
+end
+
+-- The nameplate shows a new unit.
+function W.Reuse(nameplate, unit)
+	local guid = UnitGUID(unit)
+	local was
+	if issecretvalue(guid) then was = JustGone() else was = W.Lately(guid) end
+	local life = ended[nameplate]
+	if life then life.reused, ended[nameplate] = true, nil end
+	if was then lives[nameplate] = { nameplate = nameplate, guid = was.guid, was = was } end
+end
+
+-- Whether a hit on `life` can belong to something aimed at `aimed`, an earlier or the same life.
+function W.Same(life, aimed)
+	return life == aimed or (life ~= nil and aimed ~= nil and life.was == aimed)
+end
+
 -- The nameplate is losing its unit. Its numbers carry on, and the killing blow gets marked.
 function W.LetGo(nameplate, unit)
+	local life = lives[nameplate]
+	lives[nameplate] = nil
+	if life and not byPlate[nameplate] and not nameplate:IsForbidden() then W.Plate(nameplate) end   -- for a hit still to come
 	local pair = byPlate[nameplate]
+	if life then
+		life.gone, life.pair = GetTime(), pair
+		ended[nameplate] = pair and life or nil
+	end
 	if not pair then return end
 	byPlate[nameplate] = nil
 	if pair.at and GetTime() - pair.at <= FELL then pair.at, W.recent = GetTime(), pair end
-	if Died(nameplate, unit) then W.Slain(pair) end
+	if Died(nameplate, unit) then
+		W.Slain(pair)
+		if life then life.died = true end
+	end
 	Stage.Detach(pair.hurt, FromFoot(pair, pair.hurt, nameplate))
 	Stage.Detach(pair.heal, FromFoot(pair, pair.heal, nameplate))
 	Stage.Detach(pair.crit, FromFoot(pair, pair.crit, nameplate))
@@ -118,9 +191,11 @@ function W.Hit(pair)
 end
 
 -- Seen dead, or XP came right after a hit. Marks its last hit as the killing blow, once.
+-- While only your hits show, someone else may have killed it. Then Feed.lua marks yours by its kill line.
 function W.Slain(pair)
 	if pair.slain then return end
 	pair.slain = true
+	if ns.Feed.OnlyMine() and ns.Whose.Kills() then return end
 	Stage.Final(pair.hurt, pair.crit)
 end
 

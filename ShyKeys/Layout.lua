@@ -183,14 +183,21 @@ local function Put(job, slot, before, made, taken, owned)
 		if not item then return end
 		local kind, id = GetActionInfo(slot)
 		local same = kind == Sort(name, before) and id == item
+		if not same then
+			if job.spell then C_Spell.PickupSpell(item) else C_Item.PickupItem(item) end
+			-- The cursor stays empty if you have none of the item. The button then keeps what it has.
+			if not GetCursorInfo() then return end
+		end
 		if not (owned and owned[slot] == name) then
 			-- Save it even if it's the same item, so it comes back when the keys are put back.
 			local held, later, origin = Keep(slot, before, made)
 			if held and taken and not same then taken[#taken + 1] = { slot = slot, held = held, later = later, origin = origin } end
+			-- The player's button is the job's button now. Remove takes it when the job leaves, so mark it as removed.
+			-- Then it comes back like a button that a key does the same as.
+			if same and held and not later then held[3] = true end
 		end
 		if same then return end
-		if job.spell then C_Spell.PickupSpell(item) else C_Item.PickupItem(item) end
-		if GetCursorInfo() then PlaceAction(slot) end   -- the cursor is empty if you have none of the item
+		PlaceAction(slot)
 		ClearCursor()
 		return
 	end
@@ -510,6 +517,10 @@ local function Empty(slot, before, made, covered, taken)
 			end
 		end
 		if ours then
+			-- It can also be the player's, moved here from another slot. It's removed because the job does the same.
+			local from = before.homes[slot]
+			local first = from and before.slots[from]
+			if first and Holds(slot, first) then first[3], before.homes[slot] = true, nil end
 			PickupAction(slot)
 			ClearCursor()
 		elseif kind then
@@ -822,7 +833,7 @@ end
 
 -- For the files after this one.
 ns.Action, ns.Base, ns.Empty, ns.Holds = Action, Base, Empty, Holds
-ns.Mend, ns.OnPad, ns.Same = Mend, OnPad, Same
+ns.Housed, ns.Mend, ns.OnPad, ns.Same = Housed, Mend, OnPad, Same
 ns.JobButton, ns.Keep, ns.KeyAt, ns.Moved = JobButton, Keep, KeyAt, Moved
 ns.Press, ns.Pressable, ns.Put, ns.Restore = Press, Pressable, Put, Restore
 ns.Seat, ns.Standing, ns.KeyOf = Seat, Standing, KeyOf

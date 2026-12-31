@@ -817,10 +817,12 @@ local function Lay()
 	-- ShyXP's bars, docked at the bottom (XP.lua). Nil when they aren't.
 	local strip = wanted and ns.XP.Strip(list) or nil
 	if not wanted and list.strip then list.strip:Hide() end
-	-- Also shown with nothing tracked: the header's right-click menu switches back to the quest window. A dress with
-	-- `quiet` hides it then, like the game's.
+	-- With an empty quest log it's hidden until there is a quest. With quests but none tracked the header stays, because
+	-- its right-click menu switches back to the quest window. A dress with `quiet` hides it then too, like the game's.
+	-- In Edit Mode it always shows, so that it can be placed.
 	local D = Dress()
-	O.any = wanted and not (D and D.quiet and #groups == 0 and #popups == 0 and not strip)
+	local nothing = #groups == 0 and #popups == 0 and not strip
+	O.any = wanted and not (nothing and (D and D.quiet or #L.order == 0) and not Shy.HUD.IsUnlocked())
 	local shape = Shape(groups, popups)
 	if InCombatLockdown() and TilesUp() and shape ~= laid then
 		pending = true
@@ -905,7 +907,8 @@ local function Lay()
 	else
 		list.more:Hide()
 	end
-	-- Only an empty quest log gets the "empty" line. With quests but none tracked, just the header shows.
+	-- Only an empty quest log gets the "empty" line, which shows in Edit Mode. With quests but none tracked, just the
+	-- header shows.
 	local empty = wanted and not shut and n == 0 and #L.order == 0
 	list.empty:SetShown(empty)
 	if empty then
@@ -931,6 +934,7 @@ local function Lay()
 	local bare = n == 0 and not empty and not (strip and not shut) and not list.more:IsShown()
 	local tall = (shut or bare) and (D and D.head.tall or UI.FOLDED) or (y + foot)
 	box:SetHeight(tall)
+	O.fold:SetAlone(bare)
 	-- Without a size from you or ShyDock, the content's size is the default the grip starts from.
 	if not (shut or given or sizing or Tall()) and Shy.HUD.Made then
 		least[2] = math.min(S.size.short, tall)
@@ -1125,6 +1129,7 @@ Shy:On("SHY_LOGIN", function()
 	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_MINIMAP_PLACED", "SHY_CONSOLE", "SHY_PAD_SCREEN" }) do
 		Shy:On(event, function() if box then RehomeSoon() end end)
 	end
+	Shy:On("SHY_HUD_LAYOUT", function() if box then O.Refresh() end end)   -- an empty list shows only in Edit Mode
 	-- The default position is below the bars docked under the minimap, so it changes with them.
 	Shy:On("SHY_HUD_STACK", function(host)
 		if box and host and MinimapCluster and host == Shy.HUD.Adopted(MinimapCluster) then RehomeSoon() end

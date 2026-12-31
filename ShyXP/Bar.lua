@@ -563,6 +563,9 @@ local function StackBottomBars()
 			end
 		end
 	end
+	-- ShyBars has fixed places for the bars over its rows.
+	local bars = Shy.addons.Bars
+	if bars and bars.Restack then bars:Restack() end
 end
 
 function ns.ApplyBlizzardBar()

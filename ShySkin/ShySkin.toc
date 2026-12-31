@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffSkin|r
 ## Notes: The game's windows and bars, restyled in your theme |cff888888/shy skin|r
 ## Author: Shyce Cream
-## Version: 6.3.0
-## X-Date: 2026-12-29
+## Version: 6.3.1
+## X-Date: 2026-12-31
 ## IconTexture: Interface\AddOns\ShySkin\Media\ShySkinMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -56,6 +56,7 @@ Professions.lua
 Social.lua
 Rolls.lua
 Ready.lua
+GuildInvite.lua
 Guild.lua
 Talents.lua
 TalentBuild.lua

@@ -267,6 +267,13 @@ local function RaidCells()
 				cell.stands = {}
 			end
 			cell.unit, cell.live = unit, true
+			-- A lower cell has smaller marks. They hang from the bar's corners, so they stay in its foot.
+			local scale = room.scale or 1
+			if cell.scale ~= scale then
+				cell.scale = scale
+				cell.c:SetScale(scale)
+				for _, stand in pairs(cell.stands) do stand:SetScale(scale) end
+			end
 		end)
 	end
 	for key, cell in pairs(raid) do
@@ -277,6 +284,7 @@ local function RaidCells()
 		if plan and not stand then
 			cell.plan = plan
 			stand = Stand(cell, room, seats)
+			stand:SetScale(cell.scale)
 			cell.stands[plan] = stand
 		end
 		if cell.sample and cell.sample ~= stand then cell.sample:Hide() end

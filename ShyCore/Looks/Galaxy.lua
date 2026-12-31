@@ -61,6 +61,8 @@ for i = 1, M.GLINTS do M.GLINT_SALT[i] = "glint" .. i end
 for i = 1, M.STREAKS do M.STREAK_SALT[i] = "streak" .. i end
 local lines = setmetatable({}, { __mode = "k" })   -- owner -> the sets Line made on it
 local SPACES = { violet = "Violet", ember = "Ember", deep = "Deep" }   -- Space option -> file name part
+local CAST_ART = {}   -- the same -> the cast bar's material
+for key, name in pairs(SPACES) do CAST_ART[key] = { file = "Stars" .. name, color = true, alpha = 0.8 } end
 
 -- x here and below: a housing, a frame, or nil for the theme's setting.
 local function Option(x, key)
@@ -545,6 +547,7 @@ UI.LookKind("galaxy", {
 	edge = { "galaxyHalo", "galaxyDepth", "galaxyBezel" },
 	behind = { "galaxyHalo" },
 	bar = "galaxy",
+	castArt = function() return CAST_ART[Option(nil, "space")] or CAST_ART.violet end,
 	slot = "dark",
 	ground = "galaxy",
 	build = Build,

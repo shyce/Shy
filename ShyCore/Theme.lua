@@ -268,9 +268,9 @@ local function ScreenY(r, g, b)
 	return y
 end
 
--- Lc of text in (tr, tg, tb) on (br, bg, bb).
-function Theme.Lc(tr, tg, tb, br, bg, bb)
-	local words, back = ScreenY(tr, tg, tb), ScreenY(br, bg, bb)
+-- Lc of text of luminance `words` on a surface of luminance `back`. A search for a color works out its surface's once.
+local BLACK_Y, WHITE_Y = ScreenY(0, 0, 0), ScreenY(1, 1, 1)
+local function LcOf(words, back)
 	if abs(back - words) < 0.0005 then return 0 end
 	if back > words then
 		local c = (back ^ 0.56 - words ^ 0.57) * 1.14
@@ -280,26 +280,45 @@ function Theme.Lc(tr, tg, tb, br, bg, bb)
 	return c > -0.1 and 0 or (c + 0.027) * 100
 end
 
+-- Lc of text in (tr, tg, tb) on (br, bg, bb).
+function Theme.Lc(tr, tg, tb, br, bg, bb)
+	return LcOf(ScreenY(tr, tg, tb), ScreenY(br, bg, bb))
+end
+
+-- LcOf turned round: on a surface of luminance `back`, |Lc| >= lc for text of at most the first luminance returned (dark
+-- text), or at least the second (light text). -1 and more than 1: no such text.
+local function Reach(back, lc)
+	if lc <= 0 then return 2, -1 end
+	local c = max(0.1, lc / 100 + 0.027) / 1.14   -- LcOf returns 0 below 0.1
+	local dark = back ^ 0.56 - c
+	return dark > 0 and dark ^ (1 / 0.57) or -1, (back ^ 0.65 + c) ^ (1 / 0.62)
+end
+
 -- Picks the better of a dark and a light ink, both slightly tinted with the color. If it still falls short of `lc`
 -- (default Theme.LC_LABEL), it's moved toward pure black or white until it reads.
 local INK_DEEP = 0.14     -- the dark ink: this share of the color
 local INK_PALE = 0.88     -- the light ink: this far from the color toward white
 
-function Theme.InkOn(r, g, b, lc)
-	lc = lc or Theme.LC_LABEL
-	local Lc = Theme.Lc
+-- back: the luminance of the color.
+local function InkAt(r, g, b, lc, back)
 	local ir, ig, ib = r + (1 - r) * INK_PALE, g + (1 - g) * INK_PALE, b + (1 - b) * INK_PALE
 	local dr, dg, db = r * INK_DEEP, g * INK_DEEP, b * INK_DEEP
-	local got, to = -Lc(ir, ig, ib, r, g, b), 1
-	local dark = Lc(dr, dg, db, r, g, b)
+	local got, to = -LcOf(ScreenY(ir, ig, ib), back), 1
+	local dark = LcOf(ScreenY(dr, dg, db), back)
 	if dark > got then ir, ig, ib, got, to = dr, dg, db, dark, 0 end
 	if got >= lc then return ir, ig, ib end
+	local below, above = Reach(back, lc)
 	local lo, hi = 0, 1
 	for _ = 1, 12 do
 		local t = (lo + hi) / 2
-		if abs(Lc(ir + (to - ir) * t, ig + (to - ig) * t, ib + (to - ib) * t, r, g, b)) >= lc then hi = t else lo = t end
+		local y = ScreenY(ir + (to - ir) * t, ig + (to - ig) * t, ib + (to - ib) * t)
+		if y <= below or y >= above then hi = t else lo = t end
 	end
 	return ir + (to - ir) * hi, ig + (to - ig) * hi, ib + (to - ib) * hi
+end
+
+function Theme.InkOn(r, g, b, lc)
+	return InkAt(r, g, b, lc or Theme.LC_LABEL, ScreenY(r, g, b))
 end
 
 function Theme.OnColor(r, g, b)
@@ -308,20 +327,25 @@ end
 
 -- Some colors are too mid-toned for either ink (black on the warrior's tan only reaches 55), so FaceFor changes their
 -- lightness until one reads. The helpers aren't closures because a gradient calls this for each of its samples.
-local function FaceReads(fr, fg, fb, lc)
-	local ir, ig, ib = Theme.InkOn(fr, fg, fb, lc)
-	return abs(Theme.Lc(ir, ig, ib, fr, fg, fb)) >= lc
+-- FaceReads: whether Theme.InkOn finds an ink that reads. InkOn can go as far as pure black or white, so it's enough to
+-- test its first ink and the pure one on the same side.
+local function FaceReads(r, g, b, lc)
+	local back = ScreenY(r, g, b)
+	local light = -LcOf(ScreenY(r + (1 - r) * INK_PALE, g + (1 - g) * INK_PALE, b + (1 - b) * INK_PALE), back)
+	local dark = LcOf(ScreenY(r * INK_DEEP, g * INK_DEEP, b * INK_DEEP), back)
+	if dark > light then return dark >= lc or LcOf(BLACK_Y, back) >= lc end
+	return light >= lc or -LcOf(WHITE_Y, back) >= lc
 end
 local function FaceAt(h, s, l, lighter, t)
 	return FromHSL(h, s, lighter and l + (1 - l) * t or l * (1 - t))
 end
 function Theme.FaceFor(r, g, b, lc)
 	lc = lc or Theme.LC_LABEL
-	local Lc = Theme.Lc
 	if FaceReads(r, g, b, lc) then return r, g, b end
 	local h, s, l = ToHSL(r, g, b)
 	-- Lighter when dark text reads better on it, darker when light text does.
-	local lighter = Lc(0, 0, 0, r, g, b) >= -Lc(1, 1, 1, r, g, b)
+	local back = ScreenY(r, g, b)
+	local lighter = LcOf(BLACK_Y, back) >= -LcOf(WHITE_Y, back)
 	local lo, hi = 0, 1
 	for _ = 1, 12 do
 		local t = (lo + hi) / 2
@@ -382,9 +406,9 @@ local function QuietAt(h, lean, l, ground, chroma, t)
 end
 function Theme.Quiet(r, g, b, sr, sg, sb, least)
 	least = least or Theme.LC_LABEL
-	local Lc, Q = Theme.Lc, Theme.QUIET
-	local own = abs(Lc(r, g, b, sr, sg, sb))
-	local want = max(least, own * Q.keep)
+	local back = ScreenY(sr, sg, sb)
+	local own = abs(LcOf(ScreenY(r, g, b), back))
+	local want = max(least, own * Theme.QUIET.keep)
 	if own <= want then return r, g, b end
 	local h, s, l = ToHSL(r, g, b)
 	local _, _, ground = ToHSL(sr, sg, sb)
@@ -393,8 +417,7 @@ function Theme.Quiet(r, g, b, sr, sg, sb, least)
 	local lo, hi = 0, 1
 	for _ = 1, 12 do
 		local t = (lo + hi) / 2
-		local qr, qg, qb = QuietAt(h, lean, l, ground, chroma, t)
-		if abs(Lc(qr, qg, qb, sr, sg, sb)) >= want then lo = t else hi = t end
+		if abs(LcOf(ScreenY(QuietAt(h, lean, l, ground, chroma, t)), back)) >= want then lo = t else hi = t end
 	end
 	return QuietAt(h, lean, l, ground, chroma, lo)
 end
@@ -415,13 +438,16 @@ end
 -- Moves a text color toward the surface's ink only until it reads, so dim text stays dimmer than the rest.
 -- ir, ig, ib: the ink to move toward, when it isn't Theme.InkOn's (white on a shaded bar).
 function Theme.Readable(r, g, b, sr, sg, sb, lc, ir, ig, ib)
-	local Lc = Theme.Lc
-	if abs(Lc(r, g, b, sr, sg, sb)) >= lc then return r, g, b end
-	if not ir then ir, ig, ib = Theme.InkOn(sr, sg, sb, lc) end
+	local back = ScreenY(sr, sg, sb)
+	local below, above = Reach(back, lc)
+	local y = ScreenY(r, g, b)
+	if y <= below or y >= above then return r, g, b end
+	if not ir then ir, ig, ib = InkAt(sr, sg, sb, lc, back) end
 	local lo, hi = 0, 1
 	for _ = 1, 12 do
 		local t = (lo + hi) / 2
-		if abs(Lc(r + (ir - r) * t, g + (ig - g) * t, b + (ib - b) * t, sr, sg, sb)) >= lc then hi = t else lo = t end
+		y = ScreenY(r + (ir - r) * t, g + (ig - g) * t, b + (ib - b) * t)
+		if y <= below or y >= above then hi = t else lo = t end
 	end
 	return r + (ir - r) * hi, g + (ig - g) * hi, b + (ib - b) * hi
 end
@@ -2368,8 +2394,9 @@ local function LayRamp(region, w, a)
 	w.ramped, w.left, w.right, w.k = true, left, right, k
 	local _, _, _, ra, own = Resolve(w.color, w.alpha)
 	if not own and type(a) == "number" and not issecretvalue(a) then
+		-- Stored even for a tint without an alpha, if its owner has faded it. The next LayRamp doesn't get `a`.
+		if w.alpha ~= nil or a ~= ra then w.alpha = a end
 		ra = a
-		if w.alpha ~= nil then w.alpha = a end
 	end
 	w.ra = ra
 	Hold(region, w)

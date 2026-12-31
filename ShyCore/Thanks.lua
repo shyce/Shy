@@ -35,6 +35,7 @@ local L = {
 	HEAD = 18, HEAD_OVER = 17, HEAD_UNDER = 9, GAP = 4, IN = 11, END = 10,
 	PATRON = 36, WIDE_PATRON = 215, STAR = 11, STAR_X = 16, NAME_X = 28,
 	HELPER = 44, WIDE_HELPER = 300, LINE_OVER = 4, LINK = 42,
+	CLASS = Shy.Slot.SIZES.compact, CLASS_GAP = 9, CROP = 0.018,   -- a helper's class icon, and what is cut off its edges
 	CROWD = 36, SLIM = 22, WIDE_SLIM = 150,
 }
 
@@ -53,7 +54,8 @@ end
 
 local function Lower(text) return (text:gsub("[A-Z]", string.lower)) end
 
--- The numbers of a character: by name alone, and by name and realm (nil if the realm isn't known yet).
+-- The numbers of a character: by name alone, and by name and realm (nil if the realm isn't known yet). name: "First
+-- Surname", or the first name alone.
 function Thanks.Numbers(name, realm)
 	name = Lower(name)
 	realm = realm and Lower(realm:gsub("\226\128\153", ""):gsub("[ '%-]", "")) or ""
@@ -80,11 +82,15 @@ end
 local mine   -- the entry, or false once it's known that there is none
 function Thanks.Mine()
 	if mine ~= nil then return mine or nil end
-	local name, db = UnitName("player"), ShyCoreDB
-	if type(name) ~= "string" or issecretvalue(name) or name == "" then return nil end
+	local name, db = Shy.Name.Unit("player"), ShyCoreDB
+	if not name then return nil end
 	local by, realm = Listed(), Shy.Realm(true)
-	local short, full = Thanks.Numbers(name, realm)
-	local found = full and by[full] and full or by[short] and short or nil
+	local found
+	-- First with the surname, because many characters can have the same first name.
+	for _, known in ipairs({ name, (Shy.Name.Split(name)) }) do
+		local short, full = Thanks.Numbers(known, realm)
+		found = found or full and by[full] and full or by[short] and short or nil
+	end
 	if found and db then db.thanked = found end
 	found = found or db and db.thanked
 	local entry = found and by[found] or nil
@@ -99,12 +105,18 @@ local function DiscordColor(person, tier)
 	return person.color or TIER_COLOR[tier]
 end
 
--- A name's color on the page: the one from Discord, adjusted so it reads on a box, or the normal text color.
+-- A name's color on the page: the class color or the one from Discord, adjusted so it reads on a box, or the normal text
+-- color.
 local function NameColor(person, tier)
 	if person.anonymous then return C.dim end
-	local hex = DiscordColor(person, tier)
-	if not hex then return C.text end
-	local r, g, b = tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
+	local class, hex = person.class and Shy.ClassColor(person.class), DiscordColor(person, tier)
+	if not (class or hex) then return C.text end
+	local r, g, b
+	if class then
+		r, g, b = class.r, class.g, class.b
+	else
+		r, g, b = tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
+	end
 	return function() return Theme.Vivid(r, g, b, C.row[1], C.row[2], C.row[3], Theme.LC_LARGE) end
 end
 
@@ -130,6 +142,18 @@ local function Star(parent, color)
 	t:SetSize(L.STAR, L.STAR)
 	Theme.Tint(t, color)
 	return t
+end
+
+-- class: as in Data\Thanks.lua.
+local function ClassIcon(parent, class)
+	local f, at = CreateFrame("Frame", nil, parent), CLASS_ICON_TCOORDS[class]
+	f:SetSize(L.CLASS, L.CLASS)
+	f.icon = f:CreateTexture(nil, "ARTWORK")
+	f.icon:SetAllPoints()
+	f.icon:SetTexture("Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes")
+	f.icon:SetTexCoord(at[1] + L.CROP, at[2] - L.CROP, at[3] + L.CROP, at[4] - L.CROP)
+	f.slot = Shy.Slot.New(f, { to = f.icon, size = L.CLASS, slim = true, hover = false })
+	return f
 end
 
 -- you: the box of the player, with a gold edge and "You" at the right.
@@ -401,11 +425,17 @@ local function Helpers(page)
 		local box = Box(f, wide, L.HELPER, you)
 		box:SetPoint("TOPLEFT", column * (wide + L.GAP), -y)
 		box.name = Name(box, helper, helper.name and tierOf[helper.name])
-		box.name:SetPoint("TOPLEFT", L.IN, -7)
+		local x = L.IN
+		if helper.class then
+			box.class = ClassIcon(box, helper.class)
+			box.class:SetPoint("TOPLEFT", x, -(L.HELPER - L.CLASS) / 2)
+			x = x + L.CLASS + L.CLASS_GAP
+		end
+		box.name:SetPoint("TOPLEFT", x, -7)
 		if you then box.you:SetPoint("TOPRIGHT", -L.END, -8) end
 		box.line = UI.Text(box, For(helper), UI.TYPE.note, false, C.dim)
 		box.line:SetPoint("TOPLEFT", box.name, "BOTTOMLEFT", 0, -L.LINE_OVER)
-		box.line:SetWidth(wide - L.IN - L.END)
+		box.line:SetWidth(wide - x - L.END)
 		box.line:SetWordWrap(true)
 		box.line:SetSpacing(2)
 		tallest = max(tallest, L.HELPER, 7 + ceil(box.name:GetStringHeight() or 0) + L.LINE_OVER

@@ -13,7 +13,8 @@
 --   Shy.Grid.Switched()                       call after "Grid while moving" is turned off, in case the grid is showing
 --   Shy.Grid.Warm()                           builds it ahead of the first drag, over several frames
 --
--- The lines use the plain accent color, never the gradient.
+-- The lines use the plain accent color, never the gradient. In a look with the game's art (UI.LookGameArt) they have the
+-- colors and width of the grid in the game's Edit Mode, without the bright patch and the ruler ticks.
 local Shy = Shy
 local UI, Theme, B = Shy.UI, Shy.Theme, Shy.Brand
 local core = Shy.core
@@ -29,6 +30,9 @@ local G = {
 	LENS = 560,                 -- width of that bright patch
 	MIDDLE_A = 0.85,            -- the two center lines
 	TICK = 5, TICK_MAJOR = 9, TICK_A = 0.5,   -- the ruler ticks along the center lines
+	-- In a look with the game's art: the width in screen pixels, and a factor for the alpha of the lines between every
+	-- fourth one. The spacing is smaller than the game's, so they'd be too much at full strength.
+	GAME_WIDE = 1.2, GAME_MINOR = 0.4,
 	IN = 0.12, OUT = 0.25,      -- fade seconds
 	SEE = 0.85,                 -- a moved frame's alpha, times its normal alpha
 	PREVIEW = 1.6,              -- seconds shown after the spacing changes
@@ -158,8 +162,9 @@ local function Put(i)
 	local w, h, px, r, g, b = plan.w, plan.h, plan.px, plan.r, plan.g, plan.b
 	local vertical, strong = plan.vertical[i], plan.strong[i]
 	local alpha = strong and G.MAJOR_A or G.MINOR_A
+	if plan.game then alpha = plan.a * (strong and 1 or G.GAME_MINOR) end
 	local along = Pixel(plan.along[i])
-	for pass = 1, 2 do
+	for pass = 1, plan.game and 1 or 2 do
 		local t = pass == 1 and Take(lines, i, "ARTWORK") or Take(lens, i, "ARTWORK", true)
 		if vertical then
 			t:SetSize(px, h)
@@ -170,6 +175,7 @@ local function Put(i)
 		end
 		t:SetColorTexture(r, g, b, pass == 1 and alpha or min(1, alpha * G.NEAR))
 	end
+	if plan.game then return end
 	local tick = Take(ticks, i, "OVERLAY")
 	local long = strong and G.TICK_MAJOR or G.TICK
 	if vertical then
@@ -186,14 +192,18 @@ end
 -- time `stop` (debugprofilestop). Returns true once all are placed.
 local function Lay(most, stop)
 	local step, w, h = Spacing(), UIParent:GetWidth(), UIParent:GetHeight()
-	local r, g, b = Theme.AccentSolid()
-	local at = step .. " " .. floor(w) .. " " .. floor(h)
+	local game = UI.LookGameArt()
+	local r, g, b, a = nil, nil, nil, 1
+	if game then r, g, b, a = EDIT_MODE_GRID_LINE_COLOR:GetRGBA() else r, g, b = Theme.AccentSolid() end
+	local at = step .. " " .. floor(w) .. " " .. floor(h) .. (game and " game" or "")
 	if laid == at and tint[1] == r and tint[2] == g and tint[3] == b then return true end
 	if plan.at ~= at or plan.r ~= r or plan.g ~= g or plan.b ~= b then
 		laid = nil
 		plan.at, plan.r, plan.g, plan.b, plan.w, plan.h = at, r, g, b, w, h
 		plan.scale = UIParent:GetEffectiveScale()
-		plan.px = PixelUtil.GetNearestPixelSize(1, plan.scale, 1)
+		plan.game, plan.a = game, a
+		local wide = game and G.GAME_WIDE or 1
+		plan.px = PixelUtil.GetNearestPixelSize(wide, plan.scale, wide)
 		Plan(step, w, h)
 		root.midV:SetSize(plan.px, h)
 		root.midV:ClearAllPoints()
@@ -201,8 +211,10 @@ local function Lay(most, stop)
 		root.midH:SetSize(w, plan.px)
 		root.midH:ClearAllPoints()
 		root.midH:SetPoint("BOTTOMLEFT", root, "BOTTOMLEFT", 0, Pixel(h / 2))
-		root.midV:SetColorTexture(r, g, b, G.MIDDLE_A)
-		root.midH:SetColorTexture(r, g, b, G.MIDDLE_A)
+		local mr, mg, mb, ma = r, g, b, G.MIDDLE_A
+		if game then mr, mg, mb, ma = EDIT_MODE_GRID_CENTER_LINE_COLOR:GetRGBA() end
+		root.midV:SetColorTexture(mr, mg, mb, ma)
+		root.midH:SetColorTexture(mr, mg, mb, ma)
 	end
 	local n, put = plan.n, 0
 	while plan.done < n do
@@ -211,11 +223,11 @@ local function Lay(most, stop)
 		Put(plan.done)
 		put = put + 1
 	end
-	for i = n + 1, #lines do
-		lines[i]:Hide()
+	for i = n + 1, #lines do lines[i]:Hide() end
+	for i = game and 1 or n + 1, #lens do
 		lens[i]:Hide()
+		ticks[i]:Hide()
 	end
-	for i = n + 1, #ticks do ticks[i]:Hide() end
 	laid, tint[1], tint[2], tint[3] = at, r, g, b
 	return true
 end
@@ -326,6 +338,7 @@ warm.run = Shy.Driver(warm, "grid: made ahead, in turns", function()
 	end
 	return not Lay(G.TURN_LINES, debugprofilestop() + G.TURN)
 end)
+if Shy.Work then Shy.Work.Driver("ahead", warm.run, "the grid") end
 function Grid.Warm()
 	Theirs()
 	if theirs.on then return end

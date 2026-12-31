@@ -963,7 +963,10 @@ function Meet.Fitted(h)
 		if Takes(h) then
 			s = { h = h, win = h.owner.shyWindow == true, on = false, framed = false, mask = 0, join = 0, lift = 0, drop = 0, over = 0, grow = 1, grand = false,
 				l = 0, b = 0, r = 0, t = 0, cut = { T = {}, B = {}, L = {}, R = {} }, ncut = { T = {}, B = {}, L = {}, R = {} }, ngap = {},
-				still = false, shape = #list + 1, was = { on = false, l = 0, b = 0, r = 0, t = 0 } }
+				still = false, shape = #list + 1, was = { on = false, l = 0, b = 0, r = 0, t = 0 },
+				-- Set later. Created here, so the table doesn't grow when the piece is first dragged.
+				up = false, away = false, masks = false, clips = false, under = false, nl = 0, nb = 0, nr = 0, nt = 0,
+				nmask = 0, njoin = 0, nlift = 0, ndrop = 0, nover = 0, ngrow = 1 }
 			list[#list + 1] = s
 			Hooked(h.owner)
 		end

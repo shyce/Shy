@@ -89,6 +89,9 @@ D.PLAN = {
 	-- For layouts where bar 3 isn't the lowest row.
 	{ part = "xp", host = "bar1", side = "BOTTOM", console = true, named = true, kind = "attached" },
 	{ part = "xp", host = "bar2", side = "BOTTOM", console = true, named = true, kind = "attached" },
+	-- For layouts with the experience bar on top of the main bar. The pet bar is under the lowest row.
+	{ part = "pet", host = "bar3", side = "BOTTOM", console = true, named = true, game = true, kind = "attached", apart = true },
+	{ part = "pet", host = "bar1", side = "BOTTOM", console = true, named = true, game = true, kind = "attached", apart = true },
 	-- For layouts with the map in the middle, which stack the side bars to its right.
 	{ part = "bar4", host = "bar5", side = "BOTTOM", console = true, named = true, kind = "attached" },
 	{ part = "targettarget", host = "target", side = "BOTTOM" },
@@ -253,6 +256,11 @@ local function Saved(box) return core.db.hud[box.id] end
 function D.Planned(box)
 	local saved = box and box.id and Saved(box)
 	return type(saved) == "table" and saved.planned == true
+end
+-- Whether a piece keeps its seat while its host is off or hidden: a layout with fixed places wrote the dock.
+function D.Keeps(box)
+	local console = Shy.Console
+	return D.Planned(box) and console ~= nil and console.Fixed ~= nil and console.Fixed() == true
 end
 function D.MarkPlanned(box)
 	local saved = box and box.id and Saved(box)

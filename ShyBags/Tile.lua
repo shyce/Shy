@@ -195,7 +195,8 @@ end
 
 -- Corner marks are the slot's pins (Shy.Slot.PINS). A mark's id is its pin's kind, and its channel is the corner.
 local CORNER = { tr = "TOPRIGHT", bl = "BOTTOMLEFT" }
-local DIMMED = 0.22   -- a pin on a slot that doesn't match the search
+local DIMMED = 0.22   -- a mark on a slot that doesn't match the search
+local CUSTOM = { "tl", "top", "tint" }   -- the channels whose marks have custom art (def.make)
 
 -- The quality mark skips white items (its test passes them by), but the slot's frame doesn't. With the mark on, a
 -- white item's quality goes to the slot too, so its border is a white item's in every look.
@@ -263,8 +264,8 @@ local function Draw(tile, s, item)
 		favPin.texture:SetShown(fav)
 	end
 
-	-- Marks with custom art (def.make), created on first use.
-	for _, channel in ipairs({ "tl", "top", "tint" }) do
+	-- Custom art is created on first use.
+	for _, channel in ipairs(CUSTOM) do
 		local hit = found[channel]
 		local def = hit and hit.def
 		local key = "x" .. channel
@@ -283,7 +284,12 @@ local function Settle(s)
 	s.icon:SetVertexColor(alpha, alpha, alpha)
 	s.count:SetAlpha(s.dim and 0.22 or 1)
 	s.slot:Dim(s.dim == true)
-	for _, pin in pairs(s.marks) do pin.texture:SetAlpha(s.dim and DIMMED or 1) end
+	local mark = s.dim and DIMMED or 1
+	for _, pin in pairs(s.marks) do pin.texture:SetAlpha(mark) end
+	for _, channel in ipairs(CUSTOM) do
+		local custom = s["x" .. channel]
+		if custom and custom.def.dim then custom.def.dim(custom.mark, mark) end
+	end
 end
 
 local function Fill(tile, s, item, texture)

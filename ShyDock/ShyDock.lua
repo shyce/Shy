@@ -25,7 +25,7 @@
 --   Auras.lua     buffs and debuffs beside the minimap
 --   Extras.lua    the extra ability button and encounter bar
 --   Move.lua      Edit Mode for the cockpit
---   Pieces.lua    taking the cockpit apart
+--   Pieces.lua    the cockpit's parts: taking them out and putting them back
 --   NextSwing.lua, Coatings.lua   generated spell data
 --   Swing.lua     the swing timer
 --   Meter.lua     places the damage meter while no layout is in use
@@ -48,10 +48,12 @@ local T = Shy:NewAddon(ADDON, {
 	savedVariables = "ShyDockDB",
 	-- What a shared setup code includes. `mine` is never changed by someone else's code.
 	share = { console = "housing gryphons arrange deck blades cockpitFollow swing cooldownsInCombat menuDrawer joined cooldowns utility "
-		.. "trackedBuffs trackedBars display barsSide cockpitScale", places = "cockpit", mine = "cockpitX",
-		range = { cockpit = { 0, 100 }, cockpitScale = { 0.75, 1.5 } }, items = { barsSide = { "left", "right" } } },
+		.. "trackedBuffs trackedBars display barsSide cockpitScale cockpitPlate rowOrder", places = "cockpit", mine = "cockpitX",
+		range = { cockpit = { 0, 100 }, cockpitScale = { 0.75, 1.5 } }, items = { barsSide = { "left", "right" }, rowOrder = { "cooldowns", "utility" } } },
 	-- cockpit: its top edge, as a percent of the screen's height. cockpitX: its center, in units from the screen's.
 	-- cockpitFollow: use the theme's background opacity. Off: solid.
+	-- cockpitPlate: draw the background behind the cooldown manager and the tracked bars.
+	-- rowOrder: the cooldown row on top, "cooldowns" (essential) or "utility".
 	-- cooldownsInCombat: the essential and utility rows only show in combat.
 	-- joined: the tracked bars (classic layouts only) and the pings are attached to the cockpit.
 	-- cooldowns, utility, trackedBuffs, trackedBars: rows of the game's cooldown manager. display: the personal
@@ -63,7 +65,7 @@ local T = Shy:NewAddon(ADDON, {
 	-- swingWas, swingEditWas, editShownWas: game settings we changed, to put back later (Swing.lua, Move.lua).
 	defaults = { housing = false, gryphons = true, arrange = true, deck = true, blades = true, cockpit = 36, cockpitX = 0,
 		cockpitFollow = true, swing = false, cooldownsInCombat = true, menuDrawer = true,
-		cockpitScale = 0.85, barsSide = "left", joined = false, cooldowns = true, utility = true, trackedBuffs = true, trackedBars = true, display = false },
+		cockpitScale = 0.85, cockpitPlate = true, rowOrder = "cooldowns", barsSide = "left", joined = false, cooldowns = true, utility = true, trackedBuffs = true, trackedBars = true, display = false },
 	-- For characters set up before these were settings, when both were always on.
 	before = { housing = true, swing = true },
 	-- Flags of the one-time updates to old saves (T:Once).
@@ -86,6 +88,7 @@ end)
 local CHAR_DEFAULTS = { placed = {}, loose = {}, shown = {}, seen = {} }
 
 local started   -- logged in
+local unsaved   -- this character had no ShyDockCharDB: its first time with this addon
 local served    -- every file's Start has run. T:Apply does nothing before that
 
 -- Background colors, for UI.SetFill.
@@ -178,7 +181,6 @@ Shy:After("SHY_THEME", function()
 		if ns.PetBar then ns.PetBar.Apply() end
 		ns.Cockpit.Apply()
 		if ns.Swing then ns.Swing.Apply() end
-		if ns.Pieces then ns.Pieces.Apply() end
 		ns.Arrange.Apply("settings")
 		if ns.Drawers then ns.Drawers.Apply() end
 		if ns.Meter then ns.Meter.Soon() end
@@ -206,7 +208,6 @@ function T:Apply()
 	ns.Cockpit.Apply()
 	if ns.Swing then ns.Swing.Apply() end
 	if ns.Meter then ns.Meter.Apply() end
-	if ns.Pieces then ns.Pieces.Apply() end
 	ns.Arrange.Apply("settings")
 	if ns.Drawers then ns.Drawers.Apply() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
@@ -266,6 +267,8 @@ end
 -- methods load after this one.
 Shy.Console.Provide(T, {
 	Active = function() return T:ConsoleActive() == true end,
+	Fixed = function() return T:ConsoleActive() == true and ns.Places.Holds() end,
+	NewPlaces = function() return ns.char ~= nil and ns.char.newPlaces == true end,
 	Housing = function() return T:HousingRect() end,
 	Roof = function() return T:Roof() end,
 	WingEdges = function() return T:WingEdges() end,
@@ -280,6 +283,8 @@ Shy.Console.Provide(T, {
 	CockpitCast = function() return T:CockpitCast() end,
 	BarsHousing = function() return T:BarsHousing() end,
 	StripBays = function() return T:StripBays() end,
+	PiecesOut = function() if ns.char and ns.Pieces then return ns.Pieces.Out() end end,
+	TakeOut = function(keys) if ns.char and ns.Pieces then ns.Pieces.TakeOut(keys) end end,
 	CockpitWing = function(out, rider) return T:CockpitWing(out, rider) end,
 	Exit = function() if ns.Extras then return ns.Extras.Exit() end end,
 	MapLow = function() return T:MapLow() == true end,
@@ -311,8 +316,10 @@ Shy.Console.Provide(T, {
 })
 
 function T:OnLoad()
+	unsaved = ShyDockCharDB == nil
 	ShyDockCharDB = Shy.MergeDefaults(ShyDockCharDB or {}, CHAR_DEFAULTS)
 	ns.char = ShyDockCharDB
+	if unsaved then ns.char.newPlaces = true end   -- see NewPlaces in Layout.lua
 	if ns.Auras then ns.Auras.Split(ns.char) end
 	-- Layouts that were merged into another are renamed to it.
 	ns.char.style = ns.char.style and ns.Console.Known(ns.char.style)
@@ -389,6 +396,7 @@ login.Later = Shy.Clocked("ShyDock login: the rest served", function()
 end)
 function T:OnLogin()
 	started = true
+	if unsaved then ns.Places.StartGame() end   -- before anything is placed
 	-- Our layouts already keep clear of bars docked to the screen's edges, so the HUD mustn't move those frames twice.
 	Shy.HUD.EdgeLaid(ns.Layout.Laid)
 	if Shy.Loading() then

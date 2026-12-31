@@ -59,8 +59,15 @@ local function Measure(def)
 	piece:Show()
 end
 
--- Returns { left, right, bottom, home = } from the current layout, or nil when it has no deck. Left, right and home are
--- from the screen's middle. `bottom` and `home` are the buttons' bottom and left edges.
+-- The size of the pet bar's row (Console.PetRow) in the layout in use. Written places can have smaller buttons.
+local function Row()
+	local L, PL = ns.Layout, ns.Places
+	local set = PL and not PL.old and PL.Set(L.Style(), L.Size(), UIParent:GetWidth(), UIParent:GetHeight())
+	return Console.PetRow(set and set.pet and set.pet.icon)
+end
+
+-- Returns { left, right, bottom, home =, row = } from the current layout, or nil when it has no deck. Left, right and home
+-- are from the screen's middle. `bottom` and `home` are the buttons' bottom and left edges. `row`: see Row.
 -- Layouts older than SINCE.pet put a slim bar there instead.
 local function Written()
 	local L = ns.Layout
@@ -68,8 +75,11 @@ local function Written()
 		return nil
 	end
 	local point, x, y = L.PlacedAt(Enum.EditModeSystem.ActionBar, Enum.EditModeActionBarSystemIndices.PetActionBar)
-	local wide = Console.PET.row.width
-	if point == "BOTTOM" then return { x - wide / 2 - Console.PAD, x + wide / 2 + Console.PAD, y, home = x - wide / 2 } end
+	local row = Row()
+	local wide = row.width
+	if point == "BOTTOM" then
+		return { x - wide / 2 - Console.PAD, x + wide / 2 + Console.PAD, y, home = x - wide / 2, row = row }
+	end
 end
 
 local function Find()
@@ -126,12 +136,12 @@ local function Deck()
 		end
 		return
 	end
-	local laid = ("%.2f %.2f %.2f %.2f"):format(at[1], at[2], at[3], UIParent:GetWidth())
+	local laid = ("%.2f %.2f %.2f %.2f %.2f"):format(at[1], at[2], at[3], at.row.button, UIParent:GetWidth())
 	if deck and deck.laid == laid then
 		Open()
 		return
 	end
-	local row, rim = Console.PET.row, Console.RIM
+	local row, rim = at.row, Console.RIM
 	if not deck then
 		-- Same layer as the housing, under the bar's buttons.
 		shutter = CreateFrame("Frame", "ShyDockPetDeck", UIParent)

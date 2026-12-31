@@ -2107,6 +2107,8 @@ local function Colors(slot, tones)
 	else
 		well = style.well or WELL.plain
 	end
+	-- No icon covers an empty slot's well, so it fades with the frame.
+	if slot.dim and slot.empty then alpha = alpha * QUALITY.faint end
 	Toned(slot.well, well, alpha)
 	Grey(slot.well, gameWell and not untouched and (wellGrey or slot.fill ~= nil))
 	-- The well's second layer. slot.keyed: whether it's in use.

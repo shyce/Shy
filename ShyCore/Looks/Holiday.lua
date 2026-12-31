@@ -73,8 +73,9 @@ local M = {
 	HEAD = { TILE = 256, SHEEN = 0.55, HEM = 0.8, CAST = 9, SHADE = 0.42 },
 	-- The simpler border on small pieces (h.mini): no blurred lights or flakes, and only sprigs in the corners. K: its
 	-- scale. MOST, LEAST, OUT, IN: as above. JOIN: how far sides run past a corner, so they cross. RIM: the rim's slice
-	-- margin. BORDER: the content's inset. SLIM: a bar's housing (h.slim) shorter than this has only the rim.
-	MINI = { K = 0.625, MOST = 25, LEAST = 16, OUT = 6.25, IN = 3.75, JOIN = 2.5, RIM = 6, BORDER = 4, SLIM = 15 },
+	-- margin. BORDER: the content's inset. HUG: how far in a garland is solid. SLIM: a bar's housing (h.slim) shorter
+	-- than this has only the rim.
+	MINI = { K = 0.625, MOST = 25, LEAST = 16, OUT = 6.25, IN = 3.75, JOIN = 2.5, RIM = 6, BORDER = 4, HUG = 1.75, SLIM = 15 },
 }
 -- The lights' color for the "warm" choice.
 local WARM = def.warm or { 1, 0.80, 0.50 }
@@ -1026,6 +1027,7 @@ UI.LookKind(K, {
 	border = function(h) return h and h.mini and M.MINI.BORDER or Style(h).reach + M.GAP end,
 	reach = function(h) return not (h and h.mini) and Style(h).reach or nil end,
 	flush = function(h) return not (h and h.mini) and Style(h).flush or nil end,
+	hug = M.MINI.HUG,
 	-- Unit frames and cards draw their content over the garland (Over), so it needs less room. nil: use `border`.
 	inside = function(h)
 		local owner = h and h.owner
@@ -1066,6 +1068,7 @@ UI.LookKind(K, {
 	corners = CORNER,
 	sides = SIDE,
 	bar = def.bar,
+	castArt = def.castArt,
 	slot = def.slot,
 	gilt = def.gilt,
 	ground = def.ground,

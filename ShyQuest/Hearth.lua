@@ -571,6 +571,7 @@ worker:SetScript("OnUpdate", Shy.Clocked("hearth: the way ahead", function(self)
 		end
 	end
 end))
+if Shy.Work then Shy.Work.Frame("guide", worker, "the way home") end
 do
 	local waiting = false
 	local function Again()

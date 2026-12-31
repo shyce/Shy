@@ -692,6 +692,51 @@ local function Good(item, gives, ref, kind, level)
 	return item.level >= tier or gives >= ref * GOOD
 end
 
+-- Which food in your bags is for your pet: { [item] = count }, and how many in all. Your own food is never in it.
+--   feeds   [item] = count of what feeds your pet well
+--   held    [item] = count of the food in your bags
+-- Your pet gets what you can't eat, what is weak for you (Good), and the food last picked for it (T:Supplies). Of the
+-- food that's good for you, it only gets what is more than you carry for yourself.
+local function PetShare(feeds, held, level)
+	local share, total, most = {}, 0, Carry("petfood")
+	if most <= 0 then return share, 0 end
+	local bar, sold = bars.health, Best("food", level)
+	local ref = (bar > 0 and sold > 0) and math.min(bar, sold) or math.max(bar, sold)
+	local picked, spare, good, extra = Mine().petItem, {}, {}, -(Carry("food"))
+	local function Eats(id)
+		local item = items[id]
+		return item and not item.reagent and item.level <= level and Gives(item, "food", bar) or 0
+	end
+	for id, count in pairs(held) do
+		if id ~= picked and Eats(id) > 0 and Good(items[id], Eats(id), ref, "food", level) then
+			extra = extra + count
+			if feeds[id] then good[#good + 1] = id end
+		end
+	end
+	for id, count in pairs(feeds) do
+		if Eats(id) <= 0 then
+			share[id], total = count, total + count
+		elseif id == picked or not Good(items[id], Eats(id), ref, "food", level) then
+			spare[#spare + 1] = id
+		end
+	end
+	-- The plainest first.
+	local function Plainer(a, b)
+		if fed[a].ilvl ~= fed[b].ilvl then return fed[a].ilvl < fed[b].ilvl end
+		return a < b
+	end
+	local function Give(list, left)
+		table.sort(list, Plainer)
+		for _, id in ipairs(list) do
+			local count = math.min(feeds[id], most - total, left)
+			if count > 0 then share[id], total, left = count, total + count, left - count end
+		end
+	end
+	Give(spare, math.huge)
+	Give(good, extra)
+	return share, total
+end
+
 -- The money for supplies, and the money set aside for your class trainer, in copper. Adds the trainer's cost to
 -- `weighs` (see Weigh).
 local function Budget(weighs)
@@ -788,8 +833,8 @@ local function Work()
 	state = { level = level, budget = budget, kept = kept, weighs = weighs, plans = {}, wants = {}, checks = {}, tops = {}, picked = {}, unpaid = {},
 		checked = {}, topped = {} }
 
-	-- held, ammo: [item] = count. food: how much your pet can eat, which may also be food you looted.
-	local held, ammo, food, fedSeen = {}, {}, 0, pet and {} or nil
+	-- held, ammo, feeds: [item] = count. feeds: what feeds your pet well.
+	local held, ammo, feeds = {}, {}, pet and {} or nil
 	for bag = BACKPACK, LAST_BAG do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local id = C_Container.GetContainerItemID(bag, slot)
@@ -798,12 +843,11 @@ local function Work()
 			elseif id and shots[id] and ammo[id] == nil then
 				ammo[id] = C_Item.GetItemCount(id)
 			end
-			if id and pet and not fedSeen[id] and select(2, Feeds(id)) then
-				fedSeen[id] = true
-				food = food + C_Item.GetItemCount(id)
-			end
+			if id and pet and not feeds[id] and select(2, Feeds(id)) then feeds[id] = C_Item.GetItemCount(id) end
 		end
 	end
+	local share, food = nil, 0
+	if pet then share, food = PetShare(feeds, held, level) end
 
 	local plans = state.plans
 	for _, key in ipairs(ORDER) do
@@ -817,13 +861,18 @@ local function Work()
 			local good, weak, old = 0, 0, nil
 			for id, count in pairs(held) do
 				local item = items[id]
-				local gives = not item.reagent and item.level <= level and Gives(item, key, bar) or 0
+				local pets = key == "food" and share and share[id] or 0
+				count = count - pets
+				local gives = count > 0 and not item.reagent and item.level <= level and Gives(item, key, bar) or 0
 				if Good(item, gives, ref, key, level) then
 					good = good + count
 				elseif gives > 0 then
 					weak = weak + count
-					old = old or {}
-					old[#old + 1] = { id = id, count = count, gives = math.floor(gives + 0.5) }
+					-- A swap sells all of an item, so nothing that is partly your pet's.
+					if pets == 0 then
+						old = old or {}
+						old[#old + 1] = { id = id, count = count, gives = math.floor(gives + 0.5) }
+					end
 				end
 			end
 			if old then table.sort(old, ByWeak) end
@@ -860,6 +909,7 @@ local function Work()
 	if pet then
 		local carry = Carry("petfood")
 		if carry > 0 then
+			state.petShare = share
 			plans[#plans + 1] = { key = "petfood", kind = "petfood", label = "Pet food", word = "pet food", carry = carry,
 				low = Low(carry), have = food, all = food, weak = 0, eats = pet.names }
 		end
@@ -1504,13 +1554,14 @@ end
 --   missing  how many to buy
 --   need     how many you should carry
 --   within   you can afford it. If not, `missing` is one purchase, and the window shows it gray
+--   whose    for pet food: a text that says so. The card also shows it once it's bought
 function T:Supplies(ids)
 	if type(ids) ~= "table" or not T.db.supplies.on then return nil end
 	local now = Supplies.Now()
 	if not now then return nil end
 	local shop = {}
 	for _, id in ipairs(ids) do shop[id] = true end
-	local orders, budget = {}, now.budget
+	local orders, budget, yours, pets = {}, now.budget, nil, nil
 	weighing = ns.Weighed("supplies window", Supplies.Stale)
 	-- What you're low on first, then the rest.
 	for pass = 1, 2 do
@@ -1524,9 +1575,12 @@ function T:Supplies(ids)
 					local qty, cost = Lot(plan, item, budget, now.budget - budget)
 					budget = budget - cost
 					local what = plan.kind == "reagent" and "" or (" on " .. plan.word)
+					-- "For your pet" comes first, because a narrow card cuts the end off.
+					local whose = plan.kind == "petfood" and "For your pet" or nil
+					if whose then pets = item.id elseif plan.kind == "food" then yours = item.id end
 					orders[#orders + 1] = { key = plan.key, id = item.id, missing = qty > 0 and qty or item.lot, have = plan.have,
-						need = plan.carry, low = low, within = qty > 0,
-						title = ((plan.all or plan.have) == 0 and plan.kind ~= "reagent" and ("Out of " .. plan.word))
+						need = plan.carry, low = low, within = qty > 0, whose = whose,
+						title = whose and (whose .. (plan.have == 0 and ", all out" or low and ", running low" or "")) or ((plan.all or plan.have) == 0 and plan.kind ~= "reagent" and ("Out of " .. plan.word))
 							or (fills and not low and ("Fill your " .. plan.fill))
 							or ((low and "Running low" or "Stock up") .. what) }
 				end
@@ -1534,7 +1588,24 @@ function T:Supplies(ids)
 		end
 	end
 	weighing = nil
+	-- Remember what was picked for your pet, so that it counts as pet food once it's in your bags (PetShare). Not if you
+	-- have some already, because that's yours.
+	local mine = Mine()
+	if pets and pets ~= yours and pets ~= mine.petItem and C_Item.GetItemCount(pets) == 0 then
+		mine.petItem = pets
+	elseif yours and yours == mine.petItem and C_Item.GetItemCount(yours) == 0 then
+		mine.petItem = nil
+	end
 	return orders
+end
+
+-- Which food in your bags is for your pet, for the Feed Pet key: { [item] = count }. nil without a pet or with pet food
+-- turned off. Your own food isn't in it.
+function T:PetFood()
+	if not ns.char or not T.db.supplies.on then return nil end
+	Supplies.Recount()   -- this can run before the bag event reaches this file
+	local now = Supplies.Now()
+	return now and now.petShare
 end
 
 -- How much health and mana a food or drink restores for you. nil for other items.

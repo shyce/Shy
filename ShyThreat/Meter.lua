@@ -53,6 +53,10 @@ local NONE = { 0.55, 0.57, 0.62 }   -- bar color when the class is unknown
 local SEP = "  \194\183  "
 local UNSORTED = "unsorted"         -- header note while the numbers are secret
 local LOOSE = "%d loose"            -- tank view: mobs on someone who isn't a tank
+local BESIDE = 6                    -- between the chooser and the mob's name
+local COG_GAP = 4                   -- between the cog and the text left of it
+local LEAST_NAME = 40               -- a mob's name with less room than this is hidden
+local UNREAD_NAME = 100             -- the width a name counts as when its width is secret
 
 ns.cards = {}
 
@@ -287,9 +291,11 @@ function ns.CreateCard(parent, box)
 	card.head = UI.PieceHead(card, { words = card.view.text, stand = false,
 		lay = function() if card.Lay then card:Lay() end end })
 	UI.ColumnDress(card, box)
-	card.mob, card.mobClip = UI.WholeWords(card, function(frame) return UI.Text(frame, "", UI.TYPE.note, true, C.dim) end)
+	-- On one line, so the game ends a name that doesn't fit in "...". It can do that with a secret name too.
+	card.mob = UI.Text(card, "", UI.TYPE.note, true, C.dim)
 	card.mob:SetJustifyH("RIGHT")
-	-- Separate from the mob's name, so a long name gives way to the note.
+	card.mob:SetWordWrap(false)
+	-- Separate from the mob's name, because a secret name can't be measured together with it (FitHead).
 	card.note = UI.Text(card, "", UI.TYPE.note, false, C.dim)
 	card.note:SetJustifyH("RIGHT")
 	card.note:SetWordWrap(false)
@@ -312,12 +318,13 @@ function ns.CreateCard(parent, box)
 	card.rows, card.wells = {}, {}
 	card.places = Fits(card:GetHeight())
 	card.offset = 0                        -- rows scrolled past
+	card.wide = card:GetWidth()            -- the card's width, as Flow last got it
 
 	function card:Lay()
 		self.note:ClearAllPoints()
 		self.head:Stand(self.view, "LEFT", "LEFT", -ROOM)
 		self.head:Stand(self.cog, "RIGHT", "RIGHT", -ROOM)
-		self.note:SetPoint("RIGHT", self.cog, "LEFT", -4, 0)
+		self.note:SetPoint("RIGHT", self.cog, "LEFT", -COG_GAP, 0)
 		-- UI.HeadDrop: under a thick frame the light reaches down with the text.
 		local drop = UI.HeadDrop(self.shyLook)
 		-- Keeps the light inside the look's frame (UI.LookInside), at least 2 in.
@@ -327,18 +334,59 @@ function ns.CreateCard(parent, box)
 		self.light:SetPoint("TOPLEFT", il, -it)
 		self.light:SetPoint("TOPRIGHT", -ir, -it)
 		self.light:SetHeight(math.max(1, HEAD + Grown() - it + drop))
-		self:LayMob()
+		self.fitted = nil   -- the fonts may have changed, so the widths have too
+		self:FitHead()
 	end
-	function card:LayMob()
-		local clip = self.mobClip
-		clip:ClearAllPoints()
-		if self.note:IsShown() then
-			clip:SetPoint("RIGHT", self.note, "LEFT", 0, 0)
-		else
-			clip:SetPoint("RIGHT", self.cog, "LEFT", -4, 0)
+
+	-- The width between the chooser and the cog.
+	function card:HeadRoom()
+		return self.wide - (self.head:Left() - ROOM) - self.view:GetWidth() - BESIDE
+			- COG_GAP - self.cog:GetWidth() - (self.head:Right() - ROOM)
+	end
+
+	-- Fits the mob's name and the note between the chooser and the cog. When both don't fit, UNSORTED is hidden first, then the
+	-- name is shortened at its end. Other notes stay, and the name gets the rest or is hidden. Runs in every Draw, so it reads
+	-- no widget unless something changed. Lay clears self.fitted when the fonts or the look did.
+	function card:FitHead()
+		local f = self.filled
+		if not f then return end
+		local name, note, wide = f[2], self.noteText, self.wide
+		local named, hidden = Given(name), issecretvalue(name)
+		-- self.mob already has the name's text (Draw).
+		local said = not hidden and name or nil
+		if self.fitted and self.fitWide == wide and self.fitNote == note and self.fitHidden == hidden and self.fitName == said then return end
+		self.fitted, self.fitWide, self.fitNote, self.fitHidden, self.fitName = true, wide, note, hidden, said
+
+		local room = self:HeadRoom()
+		local taken = 0   -- the note's width
+		if note then
+			self.note:SetText(named and SEP .. note or note)
+			taken = self.note:GetUnboundedStringWidth()
+			if named then
+				if note ~= UNSORTED then
+					named = room - taken >= LEAST_NAME
+					if not named then
+						self.note:SetText(note)
+						taken = self.note:GetUnboundedStringWidth()
+					end
+				else
+					local need = not hidden and self.mob:GetUnboundedStringWidth() or UNREAD_NAME
+					if issecretvalue(need) then need = UNREAD_NAME end
+					if taken + need > room then note = nil end
+				end
+			end
 		end
-		clip:SetPoint("LEFT", self.view, "RIGHT", 6, 0)
-		clip:SetHeight(self.mob:GetLineHeight())
+		self.note:SetShown(note ~= nil)
+		-- 0 is the width of the text. A note alone that doesn't fit is shortened at its end.
+		self.note:SetWidth(note and taken > room and math.max(1, room) or 0)
+		self.mob:SetShown(named)
+		self.mob:ClearAllPoints()
+		self.mob:SetPoint("LEFT", self.view, "RIGHT", BESIDE, 0)
+		if note then
+			self.mob:SetPoint("RIGHT", self.note, "LEFT", 0, 0)
+		else
+			self.mob:SetPoint("RIGHT", self.cog, "LEFT", -COG_GAP, 0)
+		end
 	end
 
 	-- T.db.rows, capped by the room in its slot (Shy.Console.MeterRows).
@@ -353,6 +401,7 @@ function ns.CreateCard(parent, box)
 	function card:Flow(width, height)
 		if not self.box then self:SetSize(width, height) end
 		self.places = Fits(height)
+		self.wide = width
 		self:Draw()
 	end
 
@@ -480,16 +529,8 @@ function ns.CreateCard(parent, box)
 			note = self.looseText
 		end
 		self:InkNote()
-		local named = Given(name)
-		if note ~= self.saidNote or named ~= self.saidNamed then
-			self.saidNote, self.saidNamed = note, named
-			self.note:SetText(note and (named and SEP .. note or note) or "")
-		end
-		if self.noted ~= (note ~= nil) then
-			self.noted = note ~= nil
-			self.note:SetShown(self.noted)
-			self:LayMob()
-		end
+		self.noteText = note
+		self:FitHead()
 		local alpha = faded and FADED or 1
 		if self.alphaSet ~= alpha then
 			self.alphaSet = alpha

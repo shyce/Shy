@@ -138,8 +138,14 @@ end
 -- action bars.
 C.PANEL = { console = "under", bookends = "under", zen = "under", zenlow = "under", minimal = "under", minimallow = "under",
 	horizon = "under", horizonlow = "under", fineline = "under", finelinelow = "under" }
-function C.Panel(style)
-	return C.PANEL[style] or "split"
+-- set: the places in use (Places.For), if there are any. Where chat is at the bottom edge of the screen, no bar fits under
+-- it, and a split layout has its row under the action bars.
+C.PANEL_FOOT = 28   -- the least y of the chat frame's bottom with room for a bar under it
+function C.Panel(style, set)
+	local place = C.PANEL[style] or "split"
+	local chat = set and set.chat
+	if place == "split" and chat and chat[2] < C.PANEL_FOOT then return "under" end
+	return place
 end
 -- STYLE_ORDER: every style. BOARD_ORDER: every style by role.
 C.STYLE_GROUPS = { { "classic", C.CLASSIC_ORDER }, { "role", C.ROLE_ORDER }, { "famed", C.FAMED_ORDER },
@@ -182,21 +188,32 @@ function C.BossCorner(style, width, height, topStack)
 	local at = set.styles[style] or set.styles[C.Base(style)] or set.usual
 	return at.x + (at.side - 1) * width / 2, at.y - (topStack or 0), at.k
 end
--- The smallest screen a layout works on, in UI units. offer: the height it's offered from. Below that the quests, the
--- menu and the meter don't all fit on top of each other. If you already use it there, you keep it.
-C.FITS = { hearth = { wide = 1800, offer = 1000 }, twin = { wide = 1800, offer = 1000 }, healer = { wide = 1500, tall = 1050 },
+-- The smallest screen a layout is offered on, in UI units. Every layout has written places for a 16:9 screen of any size.
+-- narrow: the least height on a screen narrower than C.NARROW. If you already use it on a smaller one, you keep it.
+C.NARROW = 1.7   -- width by height
+C.FITS = { hearth = { narrow = 1200 }, twin = { narrow = 1200 }, healer = { narrow = 1050 }, console = { narrow = 1000 },
+	bookends = { narrow = 1000 }, throwback = { narrow = 1000 }, wings = { narrow = 1000 }, flanks = { narrow = 950 },
+	open = { narrow = 950 }, tavern = { narrow = 950 }, duel = { narrow = 850 }, stack = { narrow = 850 }, porch = { narrow = 850 },
+	compass = { narrow = 800 } }
+-- The same for characters whose places are worked out instead of written (Before.lua). offer: the height it's offered from.
+-- Below wide and tall it isn't used at all.
+C.RULED = { hearth = { wide = 1800, offer = 1000 }, twin = { wide = 1800, offer = 1000 }, healer = { wide = 1500, tall = 1050 },
 	wings = { wide = 1500, offer = 850 }, tavern = { wide = 1300, offer = 950 }, compass = { tall = 800 }, porch = { tall = 800, offer = 900 },
 	duel = { offer = 850 }, stack = { offer = 850 }, console = { offer = 1000 }, bookends = { offer = 1000 }, flanks = { offer = 950 }, open = { offer = 950 }, throwback = { offer = 1000 } }
-C.SHORT = "center"   -- offered first on a screen too short for C.STYLE
--- nil when any screen will do.
-function C.Needs(style)
-	return C.FITS[style] or C.FITS[C.Base(style)]
+C.SHORT = "center"   -- offered first on a screen too small for C.STYLE
+-- nil when any screen will do. ruled: for a layout whose places are worked out.
+function C.Needs(style, ruled)
+	local list = ruled and C.RULED or C.FITS
+	return list[style] or list[C.Base(style)]
 end
 -- Whether to offer a layout on a screen. Returns true, or false and the reason to show the player. `height` can be nil
--- to check only the width. using: whether a layout you already use still works there.
-function C.Fits(style, width, height, using)
-	local least = C.Needs(style)
+-- to check only the width. using: whether a layout you already use still works there. ruled: as for C.Needs.
+function C.Fits(style, width, height, using, ruled)
+	local least = C.Needs(style, ruled)
 	if not least then return true end
+	if least.narrow and height and not using and height < least.narrow and width / height < C.NARROW then
+		return false, "Needs a wider screen"
+	end
 	if least.wide and width < least.wide then return false, "Needs a wider screen" end
 	local tall = max(least.tall or 0, not using and least.offer or 0)
 	if height and height < tall then return false, "Needs a taller screen" end
@@ -344,7 +361,7 @@ for base, low in pairs(C.LOW) do
 end
 -- The bars a layout starts with, for layouts that don't start with all of them. rows: 1 to 3, the main bar included.
 C.WEARS = { horizon = { rows = 2, left = false, right = false }, horizonlow = { rows = 2, left = false, right = false },
-	hearth = { rows = 2 }, fineline = { rows = 2 }, finelinelow = { rows = 2 } }
+	fineline = { rows = 2 }, finelinelow = { rows = 2 } }
 function C.Wears(style)
 	local w = C.WEARS[style]
 	return { rows = w and w.rows or #C.ORDER, left = not (w and w.left == false), right = not (w and w.right == false) }
@@ -372,7 +389,7 @@ C.DESIGNS = {
 		{ role = C.ROLE.wings },
 	},
 	stack = { { role = false }, { role = C.ROLE.stack } },
-	hearth = { { wears = false }, { wears = C.WEARS.hearth } },
+	hearth = { { wears = false }, { wears = { rows = 2 } }, { wears = false } },
 	twin = { { wears = { rows = 2 } }, { wears = false } },
 }
 -- worn: layout -> the design in use, if one was ever set
@@ -622,6 +639,15 @@ local function PetMake(icon, spacing)
 		width = C.PET.count * button + (C.PET.count - 1) * gap }
 end
 C.PET.row = PetMake(C.ICON * C.BUTTON / C.PET.base, C.SPACING * C.PET.base / C.BUTTON)
+-- Returns the pet bar's row for an icon size in percent, or the usual one without it. The rows are kept: there are as many
+-- as Edit Mode's slider has steps.
+local petRows = {}
+function C.PetRow(icon)
+	if not icon or icon == C.PET.row.icon then return C.PET.row end
+	local row = petRows[icon] or PetMake(icon, C.PET.row.spacing)
+	petRows[icon] = row
+	return row
+end
 C.RAID_TAB = 22      -- how much of the raid manager shows at the edge of the screen when it's folded away
 C.RAID_CELLS = 5     -- raid frames in a row
 C.RAID_H = { compact = 40, roomy = 44, grand = 48 }
@@ -811,11 +837,16 @@ function C.Host(g, side)
 	return { h.left, h.bottom, h.right, h.top }
 end
 
+-- Returns the table with percent, icons, columns, rows, lines and flat for the side bar on `side`.
+function C.RackShape(rack, side)
+	return rack.shapes and rack.shapes[side] or rack
+end
+
 -- Returns the rectangle of a rack's drawer handle, or nil if it has none. When the handle is above or below the rack,
 -- the second result says which side of the rack it's on: "bottom" or "top".
 function C.Grip(g, side)
 	local r = g.rack and g.rack.rects and g.rack.rects[side]
-	if not r or C.LONE[g.stand] then return nil end
+	if not r or C.LONE[g.stand] or g.rack.lone and g.rack.lone[side] then return nil end
 	local host = C.Host(g, side)
 	if g.stand then
 		local line = g.stand == "roofs" and r[2] - C.SEAM / 2 or r[4]
@@ -1476,6 +1507,8 @@ C.kept = {}
 --                             percent        icon size
 --                             columns, rows  its shape
 --                             lines, flat    the shape as Edit Mode has it: how many rows, and whether it's horizontal
+--                             shapes[side]   the same fields for one bar, when the two differ (C.RackShape)
+--                             lone[side]     true for a bar with nothing beside it to slide into, so it has no drawer
 function C.Build(want)
 	if C.pass.g and want == C.pass.now then return C.pass.g end
 	if C.kept.g and want == C.kept.now then return C.kept.g end

@@ -52,8 +52,8 @@ local M = {
 	HEAD_IN = 3,
 	-- The mini border (h.mini: drawers, cards, plaques), with no light and no motes. K: its scale. OUT, IN: as above.
 	-- JOIN: how far each side runs past the corners, so the sides cross there. MOST, LEAST: a corner's size, always a
-	-- sprig. RIM: the rim's slice margin. BORDER: the frame's inner edge.
-	MINI = { K = 0.625, MOST = 25, LEAST = 16, OUT = 6.25, IN = 3.75, JOIN = 2.5, RIM = 6, BORDER = 4 },
+	-- sprig. RIM: the rim's slice margin. BORDER: the frame's inner edge. HUG: how far in the vine is solid.
+	MINI = { K = 0.625, MOST = 25, LEAST = 16, OUT = 6.25, IN = 3.75, JOIN = 2.5, RIM = 6, BORDER = 4, HUG = 1.75 },
 }
 local CORNERS = { "TL", "TR", "BL", "BR" }
 local SIDES = { "Top", "Foot", "Left", "Right" }
@@ -710,6 +710,7 @@ UI.LookKind("grove", {
 	border = function(h) return h and h.mini and M.MINI.BORDER or World(h).reach + M.GAP end,
 	reach = function(h) return not (h and h.mini) and World(h).reach or nil end,
 	flush = function(h) return not (h and h.mini) and World(h).flush or nil end,
+	hug = M.MINI.HUG,
 	-- On a piece on screen the vines are under the content (Over), so it only has to clear their solid part. nil: the
 	-- border.
 	inside = function(h)
@@ -746,6 +747,7 @@ UI.LookKind("grove", {
 	corners = CORNER,
 	sides = SIDE,
 	bar = function(x) return World(x).bar end,
+	castArt = { file = "Leaves" },
 	slot = function(x) return World(x).slot end,
 	gilt = 0,   -- the Gem cave's slots stay gold
 	ground = function(x) return World(x).ground end,

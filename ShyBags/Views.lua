@@ -555,6 +555,9 @@ do
 	-- cols[i] lists every font string in column i, so Columns can move them when a width changes.
 	local cols = { {}, {}, {} }
 	local widths = { 86, 80, 70 }
+	-- The game rounds letters to pixels, so a text is several percent wider at some scales than where it was measured.
+	-- Each text can use this much of the empty gap to the left of its column before the game shortens it.
+	local SPARE = GAP - 2
 
 	local function Right(i)
 		local right = 2
@@ -564,7 +567,7 @@ do
 
 	local function Place(fs)
 		local i = fs.col
-		local width = fs.span and (widths[i] + GAP + widths[i + 1]) or widths[i]
+		local width = fs.span and (widths[i] + GAP + widths[i + 1]) or (widths[i] + SPARE)
 		fs:ClearAllPoints()
 		fs:SetPoint("RIGHT", fs.on, "RIGHT", -Right(i), 0)
 		fs:SetWidth(width)
@@ -601,7 +604,7 @@ do
 		row.note:SetJustifyH("CENTER")
 		row.name = Name(row, 12)
 		row.name:SetPoint("LEFT", 2, 0)
-		row.name:SetPoint("RIGHT", row.mail, "LEFT", -6, 0)
+		row.name:SetPoint("RIGHT", row.mail, "LEFT", SPARE - 6, 0)
 		row:SetScript("OnEnter", function(self)
 			self.fill:Show()
 			if not self.guid then return end
@@ -720,7 +723,7 @@ do
 		line.name = Rounded(line, 10.5)
 		line.name:SetJustifyH("LEFT")
 		line.name:SetPoint("LEFT", line.icon, "RIGHT", 6, 0)
-		line.name:SetPoint("RIGHT", line.total, "LEFT", -6, 0)
+		line.name:SetPoint("RIGHT", line.total, "LEFT", SPARE - 6, 0)
 		line:SetScript("OnEnter", function(self)
 			self.fill:Show()
 			local rows = {}

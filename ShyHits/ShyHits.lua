@@ -1,7 +1,7 @@
 -- ShyHits: floating damage and healing numbers beside nameplates and beside you.
 -- The combat log is closed to addons on this client (C_CombatLogSecure). UNIT_COMBAT reports each hit a unit takes
--- but not its source. So nameplate numbers are everyone's in a party. In a raid only hits that land as you act
--- are drawn (Feed.lua).
+-- but not its source. So by default nameplate numbers are everyone's, solo or in a party. In a raid, or where
+-- "mine" is chosen, only hits that match a line of your combat log are drawn (Whose.lua).
 -- API (Shy.addons.Hits): :IsOn(), :Test()
 
 local ADDON, ns = ...
@@ -16,7 +16,7 @@ local T = Shy:NewAddon(ADDON, {
 	savedVariables = "ShyHitsDB",
 	-- What a setup code carries. `mine` stays yours: the game's settings as you had them.
 	share = { settings = "friends gainCoin gainHonor gainRep gainSkill gainXP gameFont healer lettering motion on party place plates raid schools "
-		.. "size weigh words you", mine = "cvars" },
+		.. "size solo weigh words you", mine = "cvars" },
 	defaults = {
 		on = true,
 		plates = true,
@@ -31,9 +31,9 @@ local T = Shy:NewAddon(ADDON, {
 		gainXP = true, gainRep = true, gainCoin = true, gainSkill = true, gainHonor = true,
 		words = true,
 		healer = true,
-		-- Nameplates in a party and in a raid: "all" (ours, everyone's hits), "mine" (ours, only what counts as yours)
+		-- Nameplates solo, in a party and in a raid: "all" (ours, everyone's hits), "mine" (ours, only what counts as yours)
 		-- or "game" (Blizzard's numbers, yours only).
-		party = "all", raid = "mine",
+		solo = "all", party = "all", raid = "mine",
 		gameFont = true,
 		cvars = {},         -- CVar values to restore
 	},

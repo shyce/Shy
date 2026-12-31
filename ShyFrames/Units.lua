@@ -102,6 +102,99 @@ function U.Name(unit)
 	return name, nil, false
 end
 
+local SEPARATOR = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR
+
+-- A player's first name and surname. UnitName can return both in its first value, joined by the separator (Blizzard's
+-- NameUtil.GetUnitFirstName splits them too). surname is nil without one and for anything but a player. Returns nil for
+-- a secret name.
+local function Parts(unit)
+	local name, surname = UnitName(unit)
+	if Secret(name, surname) or not name then return nil end
+	if surname and surname ~= "" then return name, surname end
+	local player = UnitIsPlayer(unit)
+	if Secret(player) or not player then return name, nil end
+	local at = name:find(SEPARATOR, 1, true)
+	if at and at > 1 then return name:sub(1, at - 1), name:sub(at + #SEPARATOR) end
+	return name, nil
+end
+
+-- For members with the same first name and different surnames: { [first name] = { [surname] = letters } }, how many letters
+-- of the surname tell a member from the others. "" stands for no surname.
+local shared, members = {}, {}
+-- Called when `shared` changes. Set by Plate.lua, whose names depend on it.
+function U.SharedChanged() end
+
+-- How many of a's first letters it takes to differ from b.
+local function Differs(a, b)
+	local n = 1
+	while n < U.Length(a) and U.Sub(a, 1, n) == U.Sub(b, 1, n) do n = n + 1 end
+	return n
+end
+
+-- Plate.lua calls it on roster and name changes, once any cell shows a name.
+function U.Recount()
+	wipe(members)
+	local function Count(unit)
+		if not UnitExists(unit) then return end
+		local first, surname = Parts(unit)
+		if not first then return end
+		local all = members[first]
+		if not all then
+			all = {}
+			members[first] = all
+		end
+		all[surname or ""] = 0
+	end
+	if IsInRaid() then
+		for i = 1, GetNumGroupMembers() do Count("raid" .. i) end
+	else
+		Count("player")
+		for i = 1, GetNumSubgroupMembers() do Count("party" .. i) end
+	end
+	local changed = false
+	for first, all in pairs(members) do
+		if next(all, (next(all))) == nil then
+			members[first] = nil   -- one member, or several with the same whole name: nothing to tell apart
+		else
+			local was = shared[first]
+			for surname in pairs(all) do
+				local letters = 0
+				for other in pairs(all) do
+					if other ~= surname and surname ~= "" then letters = math.max(letters, Differs(surname, other)) end
+				end
+				all[surname] = letters
+				if not was or was[surname] ~= letters then changed = true end
+			end
+		end
+	end
+	for first in pairs(shared) do
+		if not members[first] then changed = true end
+	end
+	if changed then
+		shared, members = members, shared
+		U.SharedChanged()
+	end
+end
+
+-- The names a group's cell can show, in plain text. whole: first name and surname. short: the first name alone, with as
+-- many letters of the surname as tell it from another member's with the same first name. For a creature of several words,
+-- short is its initials and last word. short is nil when it would be the same. Returns nil for a secret name.
+-- tail: the end of short that a cut must keep, the surname's letters. "" without any.
+-- Then the first name and the surname, nil without a surname.
+function U.CellNames(unit)
+	local first, surname = Parts(unit)
+	if not first then return nil end
+	if surname then
+		local letters, tail = shared[first] and shared[first][surname] or 0, ""
+		if letters > 0 then
+			tail = SEPARATOR .. (letters < U.Length(surname) and U.Sub(surname, 1, letters) .. "." or surname)
+		end
+		return first .. SEPARATOR .. surname, first .. tail, tail, first, surname
+	end
+	if first:find(" ", 1, true) then return first, Shy.UI.ShortName(first, U.Length(first) - 1), "" end
+	return first, nil, ""
+end
+
 -- A secret answer counts as not a friend, so the texts read as for anyone else.
 function U.IsFriend(unit)
 	local friend = UnitIsFriend("player", unit)

@@ -417,22 +417,22 @@ local function RealItemName(id)
 	return name
 end
 
+-- The voice's second line. The head cuts off a line that's too wide, so one with a long name leaves out the click hint,
+-- then the word "Drops".
 local function UnderLine(s)
-	local parts = {}
-	if s.why and s.why ~= "" then
-		parts[#parts + 1] = s.why
-	else
-		local dropName = s.drops and s.drops[1] and RealItemName(s.drops[1].id)
-		if dropName then
-			parts[#parts + 1] = "Drops " .. dropName
-		else
-			parts[#parts + 1] = D.LevelText(s) or SOURCE_WORDS[s.source] or "Spotted nearby"
-		end
+	local Fits = Shy.Notices.Fits
+	local line, short = s.why, nil
+	if not line or line == "" then
+		short = s.drops and s.drops[1] and RealItemName(s.drops[1].id)
+		line = short and "Drops " .. short or D.LevelText(s) or SOURCE_WORDS[s.source] or "Spotted nearby"
 	end
+	line = line:upper()
 	if not InCombatLockdown() then
-		parts[#parts + 1] = "Click to target"
+		local hinted = line .. "  \194\183  CLICK TO TARGET"
+		if Fits(hinted) then return hinted end
 	end
-	return table.concat(parts, "  \194\183  "):upper()
+	if short and not Fits(line) then return short:upper() end
+	return line
 end
 
 local drainFrame = CreateFrame("Frame")

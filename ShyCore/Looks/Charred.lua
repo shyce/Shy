@@ -467,6 +467,7 @@ UI.LookKind("charred", {
 	tail = function() return "Charred", { { layer = "Edge", color = { 1, 1, 1 } } } end,
 	edge = { "charEdge" },
 	bar = "ember",
+	castArt = { file = "Embers", alpha = 0.6 },
 	slot = "sunken",
 	ground = "char",
 	build = function(h, kit)

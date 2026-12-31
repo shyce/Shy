@@ -448,17 +448,24 @@ end
 -- calls opts.cancel().
 --   UI.Confirm(owner, text, yes, done, opts) -> the card   yes: that button's label
 --       opts.width, opts.no ("Cancel"), opts.cancel
+--       opts.center   true: over the middle of `owner` instead of below it
+--       opts.secure   attributes of a secure button (UI.SecureOver), laid over the yes button, for actions the game blocks
+--                     when addon code calls them. done() then runs after the click. Enter does nothing on this card,
+--                     and in combat it doesn't open: Confirm returns nil.
+--       opts.before   with opts.secure: runs just before the secure action
 --   UI.ConfirmOf() -> the open card, or nil
 --   UI.ConfirmClose()   cancels it
 do
 	local ASK = { wide = 300, pad = 12, gap = 10, button = 24, least = 90, size = UI.TYPE.body, apart = 6 }
 	local card
+	local cover   -- the secure button over yes, for opts.secure
 
 	local function Finish(yes)
 		local f = card
 		if not (f and f.owner) then return end
 		local done, cancel = f.done, f.cancel
-		f.owner, f.done, f.cancel = nil, nil, nil
+		if f.secure then cover:Clear() end
+		f.owner, f.done, f.cancel, f.secure, f.before = nil, nil, nil, nil, nil
 		f:Hide()
 		if yes then
 			if done then done() end
@@ -488,13 +495,16 @@ do
 		f.text:SetWordWrap(true)
 		f.no = UI.Button(f, "Cancel", ASK.least, function() Finish(false) end)
 		f.no:SetPoint("BOTTOMRIGHT", -ASK.pad, ASK.pad)
-		f.yes = UI.Button(f, "", ASK.least, function() Finish(true) end)
+		f.yes = UI.Button(f, "", ASK.least, function()
+			-- A click that missed the secure button did nothing, so the card stays.
+			if not f.secure then Finish(true) end
+		end)
 		f.yes:SetPoint("RIGHT", f.no, "LEFT", -ASK.apart, 0)
 		f:EnableGamePadButton(true)
 		f:SetScript("OnKeyDown", function(_, key)
 			key = MENU.Pad[key] or key
 			if key == "ENTER" then
-				Finish(true)
+				if not f.secure then Finish(true) end
 			elseif key == "ESCAPE" then
 				Finish(false)
 			end
@@ -523,7 +533,11 @@ do
 			Finish(false)
 		end)
 		f:SetScript("OnUpdate", function(self)
-			if self.owner and not self.owner:IsVisible() then Finish(false) end
+			if self.owner and not self.owner:IsVisible() then return Finish(false) end
+			if self.secure and not InCombatLockdown() then
+				cover:Lay(self.yes, self.secure)
+				cover:Done()
+			end
 		end)
 		f:Hide()
 		return f
@@ -532,9 +546,20 @@ do
 	function UI.Confirm(owner, text, yes, done, opts)
 		opts = opts or {}
 		Finish(false)
+		if opts.secure then
+			if InCombatLockdown() then return nil end
+			cover = cover or UI.SecureOver("ShyConfirmPress", { strata = "FULLSCREEN_DIALOG", level = 200,
+				before = function(_, button)
+					if button == "LeftButton" and card.before then card.before() end
+				end,
+				click = function(_, button)
+					if button == "LeftButton" then Finish(true) end
+				end })
+		end
 		card = card or Make()
 		local f = card
 		f.owner, f.done, f.cancel, f.at = owner, done, opts.cancel, GetTime()
+		f.secure, f.before = opts.secure, opts.before
 		local wide = opts.width or ASK.wide
 		f.text:SetWidth(wide - 2 * ASK.pad)
 		f.text:SetText(text)
@@ -546,7 +571,11 @@ do
 		local tall = math.ceil(f.text:GetStringHeight())
 		f:SetSize(wide, ASK.pad + tall + ASK.gap + ASK.button + ASK.pad)
 		f:ClearAllPoints()
-		f:SetPoint("TOPRIGHT", owner, "BOTTOMRIGHT", 0, -ASK.apart)
+		if opts.center then
+			f:SetPoint("CENTER", owner, "CENTER")
+		else
+			f:SetPoint("TOPRIGHT", owner, "BOTTOMRIGHT", 0, -ASK.apart)
+		end
 		f:Show()
 		f:Raise()
 		f:EnableKeyboard(true)

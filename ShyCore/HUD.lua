@@ -86,6 +86,8 @@
 --       docked = function(box, on) end,              -- the deck took it in or let it out (HUD.SetDocked)
 --       fit = function(box, width, own) end,         -- it can get another width, see HUD.Fit
 --       claims = function() return false end,        -- while true its addon handles the drop, so no seat is offered
+--       strata = "LOW",                              -- its frame strata. nil: MEDIUM, which most windows are in too, so
+--                                                    -- the piece can be drawn over an open window
 --
 --     Size and position
 --       grip = { flow = true, min = { 300, 200 } },  -- how its handles resize it (Grip.lua). nil: they scale it.
@@ -127,6 +129,8 @@
 --       plain = true,                                -- anchor it with SetPointBase, see Anchor
 --       scale = true,                                -- it can be scaled in Edit Mode
 --       mover = false,                               -- no mover. Nothing docks to it unless `host` is set
+--       vacant = function(frame) return true end,    -- true while the game shows the frame with nothing in it. It then has
+--                                                    -- no outline unless its group is on
 --       ghost = true,                                -- Edit Mode can show its place while the game hides the frame,
 --                                                    -- like a cast bar. Or a function(box)
 --   })
@@ -227,6 +231,7 @@
 --   Lead(box, leader), Leader(box)     the box is part of another piece and moves with it
 --   SetCarried(box, on)                another piece moves it, but it keeps its size
 --   SetStill(box, on)                  it is built into another piece
+--   SetPart(box, group, out)           it is a part of `group`, joined or taken out. PartOf(box) -> group, out
 --   SetDocked(box, on, hold)           it is in the deck. During a resize, hold(box, dx, dy, done) gets how far the
 --                                      edge that should stay still has drifted, in UIParent units
 --   Fit(box, width, own)               gives it the width of its column
@@ -296,6 +301,7 @@
 --   SHY_HUD_TURNED (box, up)           its body has turned above or below its header during a drag
 --   SHY_HUD_FOLDED (box)               it was folded or opened
 --   SHY_HUD_STILL (box)                HUD.SetStill has changed
+--   SHY_HUD_PART (box)                 HUD.SetPart has changed
 --   SHY_HUD_PLACES                     HUD.PutPlaces has put back all pieces
 --   SHY_HUD_RELAID                     the game has laid out its frames again (HUD.Relaid)
 --   SHY_SETTLED                        the whole screen was laid out (HUD.Settled), so it can be measured now
@@ -328,7 +334,7 @@ local keeps = false        -- true: the dragged box follows the mouse and only s
                            -- A function: it snaps while that returns true
 local Show = {}            -- pieces Edit Mode shows that aren't visible in play
 local Samples = { list = {}, by = {}, on = false, up = 0 }   -- example content for pieces that are empty
-local Measure = {}         -- the picked piece's distances to the screen's edges
+local Measure = {}         -- the moved piece's distances to the other pieces and the screen's edges
 local GRID = 16
 -- How dragging feels. Distances are UIParent units, speeds units per second. A "seat" is a spot to dock at.
 --   snap        a dragged edge this close to a line (the screen's, the grid's, another piece's edge) snaps to it
@@ -722,6 +728,7 @@ end
 -- as the host. They aren't in `boxes` and Edit Mode never shows them. Get one by id with HUD.Find, by name with
 -- HUD.ScreenEdge.
 Edge.hosts, Edge.NAMES = {}, { "top", "foot" }
+Edge.byId = {}   -- the first box in `boxes` with each id, for HUD.Find
 function Edge.Host(name, id, edge, title, words)
 	local host = CreateFrame("Frame", nil, UIParent)
 	host.id, host.edge, host.title, host.says, host.host = id, edge, title, words, true
@@ -1177,10 +1184,16 @@ local function Gone(host)
 	return host.retired or not Active(host) or (host.switch ~= nil and host.switch.get() ~= true)
 end
 
+-- Whether a box stays docked to a host that's off: its layout has fixed places and wrote the dock (Docks.Keeps).
+function seq.Keeps(box, host)
+	local docks = HUD.Docks
+	return docks ~= nil and docks.Keeps ~= nil and docks.Keeps(box) and host ~= nil and not host.retired and host:GetNumPoints() > 0
+end
+
 -- The host a box is docked to, or nil. nil if that host is gone, or if following the hosts leads back to the box.
 local function Host(box)
 	local host = RawHost(box)
-	if host and not box.window and host ~= MadeHost(box) and Gone(host) then return nil end
+	if host and not box.window and host ~= MadeHost(box) and Gone(host) and not seq.Keeps(box, host) then return nil end
 	local up, n = host, 0
 	while up and n < DEPTH do
 		up, n = RawHost(up), n + 1
@@ -1206,7 +1219,7 @@ local function Vacant(box)
 	local saved = Saved(box)
 	if not (saved and saved.dockTo) or saved.dock == false or saved.x then return nil end
 	local host = RawHost(box)
-	if not host or host == MadeHost(box) or host.foreign or host.retired or not Gone(host) then return nil end
+	if not host or host == MadeHost(box) or host.foreign or host.retired or not Gone(host) or seq.Keeps(box, host) then return nil end
 	if host:GetNumPoints() == 0 then return nil end
 	return host
 end
@@ -1333,6 +1346,8 @@ end
 
 -- The default width of the minimap's panel, the quests and the menu under it, so that their edges line up.
 HUD.COLUMN = 270
+-- The least width of that column. The quests and the guide are still readable at it.
+HUD.COLUMN_LEAST = 214
 
 -- The height a `tall` window takes from the host it's docked beside, in the window's units (the two can have different
 -- scales). nil if it isn't docked beside one. Code that sizes a flowing box asks this first (Flow in Grip.lua,
@@ -1596,6 +1611,10 @@ function Hand.Group(other, box)
 	if not (Shy.Housings and Shy.Housings.Windowed(box)) then return nil end
 	local h = Hand.Housing(other)
 	if not h or Shy.Housings.Groups.Of(box) == h then return nil end
+	-- Not if a piece in that housing is docked to `box`. Both would move further on every layout pass.
+	for _, member in ipairs(h.members or {}) do
+		if HangsFrom(member, box) then return nil end
+	end
 	local block = h.block or {}
 	h.block = block
 	block.region, block.lead, block.group = h.frame, h.root.foreign or h.root, true
@@ -1909,7 +1928,7 @@ local function DockSeat(box, side, width, height, exact)
 		local shown = host:IsShown()
 		if issecretvalue(shown) or shown then break end
 		-- A `comes` piece keeps its room while hidden.
-		if host.comes == true and HUD.InLayout(host) then break end
+		if host.comes == true and HUD.InLayout(host) or seq.Keeps(box, host) then break end
 		host, n = Host(host), n + 1
 	end
 	local hl, hb, hw, hh = Rect(HostFace(host, box))
@@ -2371,36 +2390,32 @@ function HUD.Update(box)
 	end
 end
 
--- Edit Mode: the veil, the grid over it (Grid.lua), snap guides, toolbar
-
--- The veil: a dark layer that dims the world in Edit Mode. It has the lowest strata and level, so all UI frames are
--- above it. The world, nameplates and names over heads are below it.
-local overlay = CreateFrame("Frame", nil, UIParent)
-overlay:SetAllPoints()
-overlay:SetFrameStrata("BACKGROUND")
-overlay:SetFrameLevel(0)
-overlay:Hide()
-overlay.strength = 0.5
-overlay.veil = overlay:CreateTexture(nil, "BACKGROUND", nil, -8)
-overlay.veil:SetAllPoints()
-Theme.Paint(overlay.veil, 0, 0, 0, overlay.strength)
--- The veil's opacity now, or nil if it's hidden.
-function HUD.Veil()
-	if not overlay:IsShown() then return nil end
-	return overlay.strength * overlay:GetAlpha()
-end
+-- Edit Mode: snap guides, toolbar. The grid is in Grid.lua.
 
 -- The lines that show what a dragged box snaps to.
 local guides = CreateFrame("Frame", nil, UIParent)
 guides:SetAllPoints()
 guides:SetFrameStrata("DIALOG")
 local guideV, guideH = guides:CreateTexture(nil, "ARTWORK"), guides:CreateTexture(nil, "ARTWORK")
-Theme.Paint(guideV, UI.colors.hot)
-Theme.Paint(guideH, UI.colors.hot)
-guideV:SetWidth(2)
 guideV:Hide()
-guideH:SetHeight(2)
 guideH:Hide()
+-- Sets the guides' color and width: the accent, or in a look with the game's art (UI.LookGameArt) the red of the snap
+-- lines in the game's Edit Mode. WIDE, GAME: the width in units with the accent, and in screen pixels in red.
+guides.WIDE, guides.GAME = 2, 1.5
+function guides.Dress()
+	guides.dressed = true
+	local wide = guides.WIDE
+	if UI.LookGameArt() then
+		wide = PixelUtil.GetNearestPixelSize(guides.GAME, guides:GetEffectiveScale(), guides.GAME)
+		Theme.Paint(guideV, 1, 0, 0, 1)
+		Theme.Paint(guideH, 1, 0, 0, 1)
+	else
+		Theme.Paint(guideV, UI.colors.hot)
+		Theme.Paint(guideH, UI.colors.hot)
+	end
+	guideV:SetWidth(wide)
+	guideH:SetHeight(wide)
+end
 -- seat: the outline of where a dragged box will go when dropped. beckon: a fainter one, at the spot where it would join
 -- the piece it was made for.
 local seat = CreateFrame("Frame", nil, guides)
@@ -2448,6 +2463,7 @@ end
 
 -- Shows the vertical guide at x and the horizontal one at y. nil hides it.
 function guides.At(x, y)
+	if not guides.dressed and (x ~= nil or y ~= nil) then guides.Dress() end
 	if x ~= nil and guideV.at ~= x then
 		guideV.at = x
 		guideV:SetHeight(UIParent:GetHeight())
@@ -2561,8 +2577,10 @@ toolbar:Hide()
 local function Round(v, step) return math.floor(v / step + 0.5) * step end
 
 -- True while a dragged piece must not snap or dock: Shift is held, snapping is off in Edit Mode (Grid.lua), HUD.TakeUp's
--- caller says no (keeps), or the piece's addon handles the drop itself (`claims`).
+-- caller says no (keeps), the piece's addon handles the drop itself (`claims`), or a drop would put the part back into
+-- its group (Show.Home).
 function HUD.Free()
+	if dragging and Show.lands then return true end
 	if keeps and dragging and (keeps == true or not keeps()) then return true end
 	if dragging and dragging.claimFn and dragging.claimFn() then return true end
 	local grid = Shy.Grid
@@ -4155,28 +4173,49 @@ local function Held(box)
 	return Holding() and not box.window and not box.free
 end
 
--- The outline of a piece in Edit Mode. ShySkin puts the same one on the game's Edit Mode frames. It has an accent line
--- with a dark edge on both sides, black shade over the piece, and the name in the middle. A place with nothing to show
--- has a card instead of the shade. The shade gets lighter under the mouse, and goes away when the piece is picked.
+-- The outline of a piece in Edit Mode. ShySkin puts the same one on the game's Edit Mode frames.
+--   A piece that draws something gets a thin accent line on its edge, so a panel's edge lights up instead of getting a
+--   second border. Pieces that are docked together or in one housing share one line around all of them (Plate.Groups).
+--   Its name only shows while the mouse is over it.
+--   A place with nothing to show gets a dashed line, a dim fill and its name.
+--   In a look with the game's art (UI.LookGameArt) both get the game's Edit Mode highlight instead.
 --   local o = Shy.HUD.Overlay(frame, { label = "Title", box = box, late = true })
 --     label  the name; without it no name is shown. late: make the name's frame only when it first shows
 --   o:Look("idle" | "empty" | "hover" | "picked")   o:SetShown(on)   o:Say(words)   o:Fit(region)   o.label
 local Overlay = {}
 Overlay.__index = Overlay
--- WIDE: width of the line. EDGE, EDGE_A: width and opacity of the dark edges. OFF: gap between the line and a piece that
--- draws something. FACE_A: opacity of the card. GLOW: reach of the glow when picked. FADE: seconds to fade in.
--- PICKED: frame level of a picked mover. SHADE, FILL: opacity of the black shade and the accent wash by state.
-local LINE = { WIDE = 2, EDGE = 1, EDGE_A = 0.9, OFF = 3, FACE_A = 0.6, GLOW = 12, GLOW_SLICE = 20, GLOW_A = 0.45,
-	FADE = UI.MOTION.fade, PICKED = 9000, SHADE = { idle = 0.55, hover = 0.3, picked = 0 },
-	FILL = { idle = 0, empty = 0, hover = 0.12, picked = 0 } }
+-- WIDE, EDGE: width of the line and of the dark edges on both sides of it, rounded to whole pixels. HELD: width of the
+-- line around the picked piece. A, EDGE_A: opacity of the line and of its edges. DASH, DASH_A: length of a dash with its
+-- gap, and its opacity. BACK: opacity of the other outlines while a piece is picked. GLOW: reach of the glow around the
+-- picked piece. GLOW_A: its opacity around an outline without a box. HELD_A: around one with a box. FADE: seconds to fade
+-- in. PICKED: frame level of a picked mover. HOVER_A: accent fill under the mouse. EMPTY_A: dark fill of an empty place.
+-- COVERED: an empty place that always shows isn't outlined at rest if this share of its area is on pieces that draw
+-- something, or on one larger empty place.
+local LINE = { WIDE = 1.5, HELD = 2, EDGE = 1, A = 0.95, EDGE_A = 0.45, DASH = 11, DASH_A = 0.8, DASH_ART = Shy.MEDIA .. "Dash",
+	BACK = 0.45, GLOW = 12, GLOW_SLICE = 20, GLOW_A = 0.45, HELD_A = 0.9, FADE = UI.MOTION.fade, PICKED = 9000, HOVER_A = 0.1,
+	EMPTY_A = 0.35, COVERED = 0.5 }
+-- The game's Edit Mode highlight: its texture kits, the opacity of the second copy under the mouse, and the layout from
+-- EditModeSystemTemplates.lua, which is local there.
+LINE.ART = { rest = "editmode-actionbar-highlight", held = "editmode-actionbar-selected", over = 0.4, layout = {
+	TopRightCorner = { atlas = "%s-NineSlice-Corner", mirrorLayout = true, x = 8, y = 8 },
+	TopLeftCorner = { atlas = "%s-NineSlice-Corner", mirrorLayout = true, x = -8, y = 8 },
+	BottomLeftCorner = { atlas = "%s-NineSlice-Corner", mirrorLayout = true, x = -8, y = -8 },
+	BottomRightCorner = { atlas = "%s-NineSlice-Corner", mirrorLayout = true, x = 8, y = -8 },
+	TopEdge = { atlas = "_%s-NineSlice-EdgeTop" }, BottomEdge = { atlas = "_%s-NineSlice-EdgeBottom" },
+	LeftEdge = { atlas = "!%s-NineSlice-EdgeLeft" }, RightEdge = { atlas = "!%s-NineSlice-EdgeRight" },
+	Center = { atlas = "%s-NineSlice-Center", x = -8, y = 8, x1 = 8, y1 = -8 } } }
 local RAISE = 20                 -- frame levels a hovered or picked mover rises
 
--- The names shown in Edit Mode, on a layer above every outline. Plate.Lay places them all together: each in the middle
--- of its piece, never cut and never touching another.
+-- The names of the empty places in Edit Mode, on a layer above every outline. Plate.Lay places them all together: each in
+-- the middle of its place, never cut and never touching another. Other pieces show their name on the chip (Plate.Chip).
 --   SIZE: font size. TALL: height of a line. FIT: smallest margin on each side inside the piece. GAP: smallest gap
---   between two names. BACK: padding and opacity of the chip behind a name that is above or below its piece.
-local Plate = { SIZE = UI.HEAD.window.text, TALL = 18, FIT = 2, GAP = 4, LEVEL = 300, all = {}, order = {}, items = {}, at = {},
-	dirty = false, BACK = { x = 8, y = 3, a = 0.92 }, WAYS = { "CENTER", "ABOVE", "BELOW" } }
+--   between two names. BACK: how far the soft shade behind a name (UI.WordShade) extends past it, across and up. DIM: a
+--   name's opacity while another piece is picked.
+local Plate = { SIZE = UI.TYPE.label, TALL = 18, FIT = 2, GAP = 4, LEVEL = 300, all = {}, order = {}, items = {}, at = {},
+	dirty = false, BACK = { x = 6, y = 1 }, DIM = 0.75, WAYS = { "CENTER", "ABOVE", "BELOW" },
+	-- Set later. They are false and never nil, so the table doesn't grow during a drag.
+	theirs = false, held = false, hold = false, chip = false, chipOn = false, chipSoon = false, clicked = false, sizing = false,
+	sized = false, inHand = false, wAcross = false, wX = false, wUp = false, wY = false, wFree = false, wStr = false }
 Plate.layer = CreateFrame("Frame", nil, UIParent)
 Plate.layer:SetAllPoints()
 Plate.layer:SetFrameStrata("HIGH")
@@ -4224,22 +4263,15 @@ end
 function HUD.Overlay(frame, opts)
 	opts = opts or {}
 	-- All fields are listed, even the nil ones, so the table gets its full size at once and doesn't grow later.
-	-- Plate.Groups adds a few more for a piece in a group.
-	local o = setmetatable({ parts = {}, lines = {}, darks = {}, rim = {}, frame = frame, fill = nil, said = nil, box = nil,
-		state = nil, was = nil, off = nil, bare = nil, out = nil, round = nil, face = nil, shade = nil, hidden = nil,
-		aside = nil, over = nil, plate = nil, label = nil, tagFont = nil, tagged = nil, l = nil, b = nil, w = nil,
-		h = nil, laid = nil, fits = nil, way = nil, under = nil }, Overlay)
-	local function Add(t)
-		o.parts[#o.parts + 1] = t
-		return t
-	end
-	o.fill = Add(frame:CreateTexture(nil, "BACKGROUND", nil, -6))
+	local o = setmetatable({ lines = {}, darks = {}, frame = frame, fill = nil, said = nil, box = nil,
+		state = nil, was = nil, off = nil, wide = nil, round = nil, dressed = nil, drawn = nil, filled = nil, ink = nil,
+		hidden = nil, aside = nil, over = nil, plate = nil, label = nil, l = nil, b = nil, w = nil, h = nil, laid = nil,
+		vacant = nil, fits = nil, way = nil, under = nil, stood = nil, dashes = nil, art = nil, segs = nil, runs = nil,
+		grouped = nil, joined = nil, inside = nil, rl = nil, rb = nil, rr = nil, rt = nil, gl = nil, gb = nil, gr = nil,
+		gt = nil }, Overlay)
+	o.fill = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
 	o.fill:SetAllPoints()
-	for i = 1, 4 do
-		o.lines[i] = Add(frame:CreateTexture(nil, "BORDER"))
-		o.rim[o.lines[i]] = true
-	end
-	-- Dress makes the dark edges and the card when the outline first shows.
+	-- Dress makes the rest when the outline first shows.
 	frame:HookScript("OnShow", function() o:Dress() end)
 	if opts.label then
 		o.said, o.box = opts.label, opts.box
@@ -4249,6 +4281,8 @@ function HUD.Overlay(frame, opts)
 		frame:HookScript("OnHide", function()
 			Plate.Shown(o, false)
 			Plate.Hold(o, false)
+			if Plate.theirs == o then Plate.theirs = false end
+			if Plate.chipOn == o then Plate.Chip(nil) end
 			Plate.Dirty()
 		end)
 		frame:HookScript("OnSizeChanged", Plate.Dirty)
@@ -4259,50 +4293,35 @@ function HUD.Overlay(frame, opts)
 	return o
 end
 
--- Makes the dark edges and the texture for the shade or card. Most outlines are made long before they first show, so
--- this waits until then.
+-- Makes the line and its dark edges. Most outlines are made long before they first show, so this waits until then.
 function Overlay:Dress()
-	if self.face then return end
-	local frame, to = self.frame, self.over or self.frame
-	local function Add(t)
-		self.parts[#self.parts + 1] = t
-		if self.hidden or self.aside then t:Hide() end
-		return t
-	end
-	self.face = Add(frame:CreateTexture(nil, "BACKGROUND", nil, -7))
-	self.face:SetPoint("TOPLEFT", to, "TOPLEFT")
-	self.face:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT")
+	if self.dressed then return end
+	self.dressed = true
+	local frame = self.frame
 	for i = 1, 4 do
-		local dark = Add(frame:CreateTexture(nil, "BORDER", nil, -1))
-		Theme.Paint(dark, 0, 0, 0, LINE.EDGE_A)
-		self.darks[i] = dark
-		self.rim[dark] = true
-		if self.bare then dark:Hide() end
+		self.lines[i] = frame:CreateTexture(nil, "BORDER")
+		self.darks[i] = frame:CreateTexture(nil, "BORDER", nil, -1)
+		self.lines[i]:Hide()
+		self.darks[i]:Hide()
+		Theme.Paint(self.darks[i], 0, 0, 0, LINE.EDGE_A)
 	end
-	-- The line is already placed, so only the dark edges still need it.
-	if self.round == to and self.out then
-		Overlay.Ring(self.darks, to, self.out - LINE.EDGE, LINE.WIDE + 2 * LINE.EDGE)
-	else
-		self.round = nil
-		self:Edge(self.out or LINE.OFF)
-	end
-	self.shade = nil
-	self:Shade()
+	self:Paint()
 end
 
 -- Makes the frame for the name. Plate.Put gives it a size and a position, and makes the dark chip behind it (`back`)
--- when the name can't be on its piece's shade or card.
+-- when the name can't be on its place.
 function Overlay:Named()
 	if self.plate or not Plate.order[self] then return end
 	local plate = CreateFrame("Frame", nil, Plate.layer)
 	plate:Hide()
 	plate.on = false
-	plate.backed = false
 	self.plate = plate
 	self.label = UI.Words(plate, UI.TitleFont(Plate.SIZE), UI.colors.text, { world = true, wrap = false, justify = "CENTER" })
 	self.label:SetPoint("CENTER")
 	self.label:SetText(self.said)
-	if self.state then self:Look(self.state, self.off) end
+	local shade = UI.WordShade(plate)
+	shade:SetPoint("TOPLEFT", self.label, "TOPLEFT", -Plate.BACK.x, Plate.BACK.y)
+	shade:SetPoint("BOTTOMRIGHT", self.label, "BOTTOMRIGHT", Plate.BACK.x, -Plate.BACK.y)
 end
 
 -- Lays the four textures in `e` as a border around `to`: `wide` thick, starting `near` outside its edge.
@@ -4323,13 +4342,84 @@ function Overlay.Ring(e, to, near, wide)
 	e[4]:SetWidth(wide)
 end
 
--- Lays the line and its dark edges, `out` outside the region it goes around.
-function Overlay:Edge(out)
+-- Lays the line on the inside of the region's edge, with a dark edge on both sides.
+function Overlay:Edge()
 	local to = self.over or self.frame
-	if self.out == out and self.round == to then return end
-	self.out, self.round = out, to
-	Overlay.Ring(self.lines, to, out, LINE.WIDE)
-	if self.darks[1] then Overlay.Ring(self.darks, to, out - LINE.EDGE, LINE.WIDE + 2 * LINE.EDGE) end
+	local per = UI.Per(self.frame)
+	local wide = UI.Px(LINE.WIDE, per, 1)
+	if self.wide == wide and self.round == to then return end
+	self.wide, self.round = wide, to
+	local edge = UI.Px(LINE.EDGE, per, 1)
+	Overlay.Ring(self.lines, to, -wide, wide)
+	Overlay.Ring(self.darks, to, -wide - edge, wide + 2 * edge)
+end
+
+-- Lays the dashed line of an empty place on the same edge. Its texture has one dash and a gap along its length.
+function Overlay:Dash()
+	local dashes, to = self.dashes, self.over or self.frame
+	local wide = 2 * UI.Px(LINE.WIDE, UI.Per(self.frame), 1)   -- half of the texture's height is a soft edge
+	if not dashes then
+		dashes = {}
+		self.dashes = dashes
+		for i = 1, 4 do
+			dashes[i] = self.frame:CreateTexture(nil, "BORDER")
+			dashes[i]:SetTexture(LINE.DASH_ART, "REPEAT", "CLAMP")
+		end
+	end
+	if dashes.to ~= to or dashes.wide ~= wide then
+		dashes.to, dashes.wide = to, wide
+		Overlay.Ring(dashes, to, -wide, wide)
+	end
+	-- The 0.34 leaves out the last gap, so both ends of a side have a dash.
+	local across, up = (self.w or 0) / LINE.DASH, (self.h or 0) / LINE.DASH
+	across, up = math.max(1, math.floor(across + 0.5)) - 0.34, math.max(1, math.floor(up + 0.5)) - 0.34
+	if dashes.across ~= across or dashes.up ~= up then
+		dashes.across, dashes.up = across, up
+		for i = 1, 2 do dashes[i]:SetTexCoord(0, across, 0, 1) end
+		for i = 3, 4 do dashes[i]:SetTexCoord(0, 0, up, 0, 0, 1, up, 1) end
+	end
+end
+
+-- One copy of the game's Edit Mode highlight around `to`.
+function LINE.ART.Make(parent, to)
+	local f = CreateFrame("Frame", nil, parent, "NineSliceCodeTemplate")
+	f.shyOver = true
+	f:SetAllPoints(to)
+	return f
+end
+function LINE.ART.Set(f, kit)
+	if f.kit == kit then return end
+	f.kit = kit
+	NineSliceUtil.ApplyLayout(f, LINE.ART.layout, kit)
+end
+
+-- Shows the game's highlight: blue, gold when picked, and brighter under the mouse. false hides it.
+function Overlay:Art(on)
+	local art = self.art
+	if not on then
+		if art and art:IsShown() then art:Hide() end
+		return
+	end
+	local A, to = LINE.ART, self.over or self.frame
+	if not art then
+		art = A.Make(self.frame, to)
+		self.art, art.to = art, to
+	end
+	if art.to ~= to then
+		art.to = to
+		art:SetAllPoints(to)
+	end
+	A.Set(art, self.state == "picked" and A.held or A.rest)
+	art:SetAlpha(self.off and LINE.BACK or 1)
+	art:Show()
+	local lit = self.state == "hover"
+	if lit and not art.lit then
+		art.lit = A.Make(art, art)
+		A.Set(art.lit, A.rest)
+		art.lit:SetBlendMode("ADD")
+		art.lit:SetAlpha(A.over)
+	end
+	if art.lit then art.lit:SetShown(lit) end
 end
 
 -- Whether the piece draws nothing under the outline. Under the mouse or picked, the state before that counts.
@@ -4338,21 +4428,68 @@ function Overlay:Empty()
 	return state == "empty" or (state ~= "idle" and self.was == "empty")
 end
 
--- Paints the shade over a piece, or the card if it is empty. A picked piece has no shade, so you see what you are
--- sizing. self.shade is what is painted now: "card" or the shade's opacity.
-function Overlay:Shade()
-	local face = self.face
-	if not face then return end
-	if self:Empty() then
-		if self.shade == "card" then return end
-		self.shade = "card"
-		Theme.Paint(face, UI.colors.bg, LINE.FACE_A)
-		return
+-- Shows what the outline's state needs and hides the rest. o.drawn is what is drawn now:
+--   "line"    the line on the piece's edge
+--   "group"   its part of the line around a group (o.segs), which can be nothing
+--   "dash"    the dashed line of an empty place
+--   "art"     the game's highlight
+--   false     nothing. The outline is hidden or aside, its box is picked and has Focus's frame, or in a look with the
+--             game's art it is inside another piece. Also an empty place that lies on another piece (o.inside).
+function Overlay:Paint()
+	if not self.dressed then return end
+	local state, empty = self.state, self:Empty()
+	local on = not self.hidden and not self.aside
+	local bare = state == "picked" and self.box ~= nil
+	local game = UI.LookGameArt()
+	local drawn = false
+	-- A piece's line waits for Plate.Lay, which knows what it shares a line with.
+	if on and not bare and (self.laid or not self.box or game) and not (self.inside and empty and state == "empty") then
+		drawn = game and (not (self.inside and state == "idle") and "art") or not game and ((empty and state ~= "picked" and "dash")
+			or (self.grouped and state == "idle" and "group") or "line")
 	end
-	local a = LINE.SHADE[self.state] or 0
-	if self.shade == a then return end
-	self.shade = a
-	Theme.Paint(face, 0, 0, 0, a)
+	local off = self.off == true
+	local color = off and UI.colors.dim or UI.colors.hot
+	local fill = on and not game and not bare and (state == "hover" and "hover" or (empty and not self.inside and "empty")) or false
+	if self.filled ~= fill then
+		self.filled = fill
+		self.fill:SetShown(fill ~= false)
+		if fill == "hover" then
+			Theme.Paint(self.fill, Theme.Accent, LINE.HOVER_A)
+		elseif fill == "empty" then
+			Theme.Paint(self.fill, UI.colors.bg, LINE.EMPTY_A)
+		end
+	end
+	local was = self.drawn
+	self.drawn = drawn
+	if drawn == "line" then
+		self:Edge()
+		if self.ink ~= color then
+			self.ink = color
+			for i = 1, 4 do Theme.Paint(self.lines[i], color, LINE.A) end
+		end
+	elseif drawn == "dash" then
+		self:Dash()
+		if self.dashes.ink ~= color then
+			self.dashes.ink = color
+			for i = 1, 4 do Theme.Tint(self.dashes[i], color, LINE.DASH_A) end
+		end
+	end
+	if was ~= drawn then
+		if was == "line" or drawn == "line" then
+			for i = 1, 4 do
+				self.lines[i]:SetShown(drawn == "line")
+				self.darks[i]:SetShown(drawn == "line")
+			end
+		end
+		if self.dashes then
+			for i = 1, 4 do self.dashes[i]:SetShown(drawn == "dash") end
+		end
+	end
+	self:Art(drawn == "art")
+	-- Its part of a group's line stays where the group is, so it's hidden while the piece is dragged.
+	if self.segs then
+		Plate.Segs(self, on and not game and self.grouped and self.box ~= dragging and self.runs or 0, color, bare)
+	end
 end
 
 -- state: "idle"    the piece or its example is drawn
@@ -4361,58 +4498,53 @@ end
 -- off: draw the line grey. For a piece that is switched off (box.switch) or has no use now (`grey`).
 function Overlay:Look(state, off)
 	local was = self.state
-	local changed = was ~= state or self.off ~= off
-	-- A picked piece has Focus's frame instead of the line.
-	local bare = (state == "picked" and self.box ~= nil) or nil
-	if self.bare ~= bare then
-		self.bare = bare
-		self:Parts()
-	end
-	if changed then
-		Theme.Paint(self.fill, off and UI.colors.dim or Theme.Accent, LINE.FILL[state] or 0)
-		for i = 1, 4 do
-			Theme.Paint(self.lines[i], off and UI.colors.dim or UI.colors.hot)
-		end
-	end
 	if state == "idle" or state == "empty" then self.was = state end
+	off = off and true or false
+	local vacant = self:Empty()
+	if was == state and self.off == off and self.stood == vacant then return end
 	self.state, self.off = state, off
-	self:Edge(self:Empty() and 0 or LINE.OFF)
-	self:Shade()
-	Plate.Hold(self, state == "picked" and not self.hidden and self.box == nil)
-	if changed and (self.grouped or self.segs or self.seam) then Plate.Paint(self) end
-	if changed then Plate.Looked(self, was) end
+	self.stood = self:Empty()
+	self:Paint()
+	Plate.Hold(self, state == "picked" and not self.hidden and self.box == nil and not UI.LookGameArt())
+	if was ~= state then Plate.Looked(self) end
 end
 
--- Shows or hides the textures. None show while it is hidden or aside, and the line is hidden while it is `bare`.
-function Overlay:Parts()
-	local on = not self.hidden and not self.aside
-	local bare, rim = self.bare, self.rim
-	for _, t in ipairs(self.parts) do t:SetShown(on and not (bare and rim[t])) end
-	-- Pieces in a group share one line, drawn by Plate.Paint.
-	if self.grouped or self.segs or self.seam then Plate.Paint(self) end
+-- Whether the chip shows this outline's name: under the mouse, and for a game frame (no box) also while it is selected, as
+-- its settings dialog has no tab on the frame.
+function Plate.Chips(o)
+	return o.laid and not o.hidden and not o.way and (o.state == "hover" or (o.state == "picked" and o.box == nil))
 end
 
--- Updates the names after an outline's state changed. Picking a piece or ending the pick only shows or hides that
--- piece's name, since Plate.Lay keeps its place while it is picked. Any other change lays all names out again.
-function Plate.Looked(o, was)
+-- Updates the names after an outline's state changed. The mouse and a pick only change the chip and that piece's name.
+-- All names are laid out again when a place becomes empty or filled.
+--   Plate.theirs   the outline of the selected game frame, or false
+function Plate.Looked(o)
 	local state = o.state
-	if not (o.laid and (state == "picked" or was == "picked")) then
+	if o.box == nil then
+		if state == "picked" then Plate.theirs = o elseif Plate.theirs == o then Plate.theirs = false end
+	end
+	if not o.laid or o.vacant ~= o:Empty() then
 		Plate.Dirty()
 		return
 	end
 	Plate.Shown(o, o.way ~= nil and state ~= "picked" and not o.aside and not o.under)
 	local hand = o.box ~= nil and (o.box == dragging or o.box == Plate.sizing)
-	if Plate.chipOn == o and not hand then Plate.Chip(nil) end
-	-- A name that had no room (no `way`) shows on the chip under the mouse.
-	if state == "hover" and not o.way then Plate.Chip(o, o.said) end
+	local was = Plate.chipOn
+	if Plate.Chips(o) and not HUD.InHand() then
+		Plate.Chip(o, o.said, nil, not o.vacant)
+	elseif Plate.chipOn == o and not hand then
+		local theirs = Plate.theirs
+		if theirs and Plate.Chips(theirs) then Plate.Chip(theirs, theirs.said, nil, true) else Plate.Chip(nil) end
+	end
+	if Plate.chipOn ~= was then Plate.Under() end
 end
 
 function Overlay:SetShown(on)
 	on = on and true or false
 	local was = self.hidden
 	self.hidden = not on
-	self:Parts()
 	if was ~= not on then
+		self:Paint()
 		if not on then Plate.Hold(self, false) end
 		if Plate.order[self] then Plate.Dirty() end
 	end
@@ -4423,7 +4555,7 @@ function Overlay:Aside(on)
 	on = on or nil
 	if self.aside == on then return end
 	self.aside = on
-	self:Parts()
+	self:Paint()
 	Plate.Shown(self, not on and not self.hidden and self.way ~= nil and self.state ~= "picked" and not self.under)
 end
 
@@ -4443,12 +4575,10 @@ end
 function Overlay:Fit(region)
 	if self.over == region then return end
 	self.over = region
-	for _, t in ipairs({ self.fill, self.face }) do   -- `face` is nil until Dress has run
-		t:ClearAllPoints()
-		t:SetPoint("TOPLEFT", region, "TOPLEFT")
-		t:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT")
-	end
-	self:Edge(self.out or LINE.OFF)
+	self.fill:ClearAllPoints()
+	self.fill:SetPoint("TOPLEFT", region, "TOPLEFT")
+	self.fill:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT")
+	self:Paint()
 	if Plate.held == self then Plate.Hold(self, true) end
 	if Plate.order[self] then Plate.Dirty() end
 end
@@ -4459,7 +4589,7 @@ function Plate.Hold(o, on)
 	local hold = Plate.hold
 	if not on then
 		if Plate.held == o and hold then
-			Plate.held = nil
+			Plate.held = false
 			hold:Hide()
 		end
 		return
@@ -4475,7 +4605,7 @@ function Plate.Hold(o, on)
 		hold.glow:SetPoint("BOTTOMRIGHT", LINE.GLOW, -LINE.GLOW)
 		Theme.Tint(hold.glow, UI.colors.hot, LINE.GLOW_A)
 	end
-	local to, out = o.over or o.frame, (o.out or 0) + LINE.WIDE / 2
+	local to, out = o.over or o.frame, 0
 	local strata, level = o.frame:GetFrameStrata(), o.frame:GetFrameLevel() + 1
 	if Plate.held == o and hold.to == to and hold.out == out and hold.strata == strata and hold.level == level then return end
 	Plate.held = o
@@ -4496,12 +4626,12 @@ function HUD.Holds()
 end
 
 -- Where a piece's border line is, for the handles that go on it. Returns a region and how far outside its edge the
--- middle of the line is. For the picked piece that is Focus's frame, for others their outline in Edit Mode.
+-- middle of the line is (negative: inside). For the picked piece that is Focus's frame, for others their outline in Edit Mode.
 function HUD.Extent(box)
 	local f = Focus.frame
 	if f and Focus.box == box and f:IsShown() then return f, 0 end
 	local m = box.mover
-	if m and m:IsShown() then return m, (m.overlay.out or 0) + LINE.WIDE / 2 end
+	if m and m:IsShown() then return m, -(m.overlay.wide or LINE.WIDE) / 2 end
 	return Extent(box), 0
 end
 
@@ -4540,7 +4670,33 @@ function Look(box)
 	else
 		m.overlay:Look(state)
 	end
+	Plate.Dim(box)
 	if HUD.OnLook then HUD.OnLook(box) end
+end
+
+-- Sets the opacity of a piece's outline and name. While another piece is picked or dragged they step back, except under
+-- the mouse. Plate.fade is how far the outlines have faded in since Edit Mode opened (0 to 1).
+Plate.fade = 1
+function Plate.Dim(box)
+	local m = box.mover
+	local back = (selected or dragging) and box ~= selected and box ~= dragging and not m.over
+	local dim = back and LINE.BACK or 1
+	local a = dim * Plate.fade
+	if m.dim ~= a then
+		m.dim = a
+		m:SetAlpha(a)
+	end
+	local plate = m.overlay.plate
+	local faint = back and Plate.DIM or 1
+	if plate and plate.dim ~= faint then
+		plate.dim = faint
+		plate:SetAlpha(faint)
+	end
+end
+function Plate.Dims()
+	for _, box in ipairs(boxes) do
+		if box.mover then Plate.Dim(box) end
+	end
 end
 
 -- The short text for a piece's panel that says why its line is grey: the box's `grey` text, or the `hint` of a switch
@@ -4561,6 +4717,7 @@ local function Select(box)
 	if box and was ~= box and alongside and not InCombatLockdown() then EditModeManagerFrame:ClearSelectedSystem() end
 	-- A picked piece stays visible. When the pick ends, it follows its group's visibility again.
 	if was ~= box then
+		if unlocked then Show.Parts(was, box) end
 		if was then
 			was.found = nil
 			Show.Follow(was)
@@ -4570,6 +4727,8 @@ local function Select(box)
 	end
 	if was then Look(was) end
 	if box then Look(box) end
+	-- From one piece to another only those two change.
+	if (was == nil) ~= (box == nil) then Plate.Dims() end
 	Bar.Readout()
 	if was ~= box then
 		-- Closes the panel or menu of the piece picked before. A pick doesn't open one.
@@ -5020,6 +5179,7 @@ function Hand.End()
 	Hand.dropBox, Hand.dropTried = nil, nil
 	if box.mover then Look(box) end
 	Unseat()
+	Show.Home(nil)
 	if Shy.Grid then
 		Shy.Grid.Hide("drag")
 		Shy.Grid.See(box.foreign or box, false)
@@ -5043,6 +5203,7 @@ local function StopDrag()
 	driver:UnregisterEvent("GLOBAL_MOUSE_UP")
 	if box and not box.foreign and not Busy(box) then box:StopMovingOrSizing() end
 	if box then box.lifted, box.landAt = nil, nil end
+	Show.Home(nil)
 end
 StopDrag = Shy.Clocked("hud: a piece let go", StopDrag)
 
@@ -5133,6 +5294,7 @@ local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elaps
 		box.leansOn, box.leansLevel = side, level
 		Shy:Fire("SHY_HUD_AGAINST", box, side, level)
 	end
+	if box.partOf then Show.Home(box) end
 	if unlocked then Plate.Hand() end
 	-- Before the next step the engine may have moved it.
 	Hand.at = nil
@@ -5144,7 +5306,7 @@ end)
 -- text one frame behind its art on this client. Adopted frames aren't movable, so they are re-anchored.
 local function StartDrag(box, cx, cy)
 	box = Lead(box)
-	if dragging or box.still or box.carried or Busy(box) or (Held(box) and not keeps) or not Rect(box) then return end
+	if dragging or (box.still and not Show.Inside(box)) or box.carried or Busy(box) or (Held(box) and not keeps) or not Rect(box) then return end
 	dragging = box
 	Hand.Fresh()
 	-- If it was still gliding, the glide ends and jumps to its target. sx, sy is that jump, taken off the press point so
@@ -5266,6 +5428,7 @@ local function StartDrag(box, cx, cy)
 			end
 			HUD.DragTurn(box)
 			Ride(box, l, b, w, h)
+			if box.partOf then Show.Home(box) end
 			if unlocked then Plate.Hand() end
 		end)
 	else
@@ -5287,6 +5450,7 @@ local function StartDrag(box, cx, cy)
 		driver.cx, driver.cy, driver.shift, driver.pinned, driver.atL, driver.atB = nil, nil, nil, false, nil, nil
 		driver:SetScript("OnUpdate", Guides)
 	end
+	if box.partOf then Show.Home(box) end
 	-- In this client a dragged frame sometimes gets no OnMouseUp, so GLOBAL_MOUSE_UP ends the drag too.
 	driver:RegisterEvent("GLOBAL_MOUSE_UP")
 	if Shy.Grid then
@@ -5967,7 +6131,9 @@ end
 
 -- Whether a box's mover shows in Edit Mode now.
 function MoverShown(box)
-	if not unlocked or HUD.bare or box.ownDrag or box.still or box.carried or box.leader or box.retired or not Active(box) then return false end
+	if not unlocked or HUD.bare or box.ownDrag or box.carried or box.leader or box.retired or not Active(box) then return false end
+	local inside = box.partOf and Show.Inside(box)
+	if box.still and not inside then return false end
 	if box.awayFn ~= nil and box.awayFn() == true then return false end
 	if Show.Off(box) then return false end
 	-- The search by name hides the pieces that don't match, except the picked one.
@@ -5978,14 +6144,18 @@ function MoverShown(box)
 	local seen = Visible(frame)
 	-- The game's Edit Mode shows its frames itself. A ghost it doesn't show keeps the mover from here.
 	if alongside and box.editMode and not (box.ghost == true and not seen) then return false end
-	if Rect(box) == nil then return false end
+	local left, _, wide, tall = Rect(box)
+	if left == nil then return false end
+	local asked = inside or Show.Asked(box)
 	if seen then
+		if (wide < Show.LEAST or tall < Show.LEAST) and not asked then return false end
 		-- Not over a frame that is faded out, like the game's swing bars while ShyDock's swing row replaces them.
 		local alpha = frame:GetEffectiveAlpha()
-		return not issecretvalue(alpha) and alpha >= 0.05
+		if issecretvalue(alpha) or alpha < 0.05 then return false end
+		return box.vacant == nil or asked or box.vacant(frame) ~= true
 	end
 	-- The frame is hidden now. Its empty place shows if hidden pieces were asked for (Show.Asked) and `ghost` allows it.
-	if not Show.Asked(box) then return false end
+	if not asked then return false end
 	local ghost = box.ghost
 	if type(ghost) == "function" then return ghost(box) == true end
 	return ghost == true
@@ -5995,6 +6165,7 @@ local STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULL
 
 -- When pieces overlap, a click on the picked one goes to the next one below it under the mouse. After the last one it
 -- starts at the top again. Under sorts from the top down, Next returns the next one, or nil if there is only one.
+-- From a group (HUD.SetPart) it goes to the part under the mouse, and from a joined part to what is below the group.
 local function Under(a, b)
 	local sa, sb = STRATA[a.mover:GetFrameStrata()] or 0, STRATA[b.mover:GetFrameStrata()] or 0
 	if sa ~= sb then return sa > sb end
@@ -6016,9 +6187,23 @@ local function Next(box)
 	end
 	if #stack < 2 then return nil end
 	table.sort(stack, Under)
-	for i, other in ipairs(stack) do
-		if other == box then return stack[i % #stack + 1] end
+	local group = Show.Group(box)
+	if group == box then
+		for _, other in ipairs(stack) do
+			if other.partOf == box and not other.partOut then return other end
+		end
 	end
+	local from = group or box
+	for i, other in ipairs(stack) do
+		if other == from then
+			for k = 0, #stack - 1 do
+				local to = stack[(i + k) % #stack + 1]
+				if to ~= box and not (group and to.partOf == group and not to.partOut) then return to end
+			end
+		end
+	end
+	-- A part can reach past its group's outline.
+	return from ~= box and from or nil
 end
 
 -- After a click on the picked piece, waits until it can't become a double click any more, then picks the piece below
@@ -6126,7 +6311,7 @@ local function Mover(box)
 			if not self.pressed then return end
 			self.pressed = nil
 			if self.moved then
-				Plate.clicked, Focus.clicked = nil, nil
+				Plate.clicked, Focus.clicked = false, nil
 				return
 			end
 			-- A double click opens the panel. A single click on the picked piece goes to the one below it (Focus.Wait).
@@ -6484,15 +6669,55 @@ function Focus.Pass(script)
 	end
 end
 
+-- In a look with the game's art the frame is the game's gold selection instead of the look's border.
+function Focus.Art()
+	local f = Focus.frame
+	if not f then return end
+	local game = UI.LookGameArt()
+	if game and not f.art then
+		f.art = LINE.ART.Make(f, f)
+		f.art:SetFrameLevel(f:GetFrameLevel())
+		LINE.ART.Set(f.art, LINE.ART.held)
+	end
+	if f.art then f.art:SetShown(game) end
+	f.edge:SetShown(not game)
+	f.glow:SetShown(not game)
+	for i = 1, 4 do
+		f.lines[i]:SetShown(not game)
+		f.darks[i]:SetShown(not game)
+	end
+end
+
 function Focus.Build()
 	local f = CreateFrame("Frame", nil, UIParent)
 	Focus.frame = f
 	f:Hide()
-	UI.Panel(f, Focus.DRESS)
+	-- glow: around the frame. Normal blending, because added light can't be seen on snow or a bright sky.
+	f.glow = f:CreateTexture(nil, "BACKGROUND")
+	UI.Mipped(f.glow, Shy.MEDIA .. "Halo")
+	f.glow:SetTextureSliceMargins(LINE.GLOW_SLICE, LINE.GLOW_SLICE, LINE.GLOW_SLICE, LINE.GLOW_SLICE)
+	f.glow:SetPoint("TOPLEFT", -LINE.GLOW, LINE.GLOW)
+	f.glow:SetPoint("BOTTOMRIGHT", LINE.GLOW, -LINE.GLOW)
+	Theme.Tint(f.glow, Theme.Accent, LINE.HELD_A)
+	-- edge: the look's border, on a child frame so that Focus.Art can hide it.
+	f.edge = CreateFrame("Frame", nil, f)
+	f.edge:SetAllPoints()
+	f.edge:SetFrameLevel(f:GetFrameLevel())
+	UI.Panel(f.edge, Focus.DRESS)
+	f.shyLook = f.edge.shyLook
+	-- The same line as at rest, but wider, over the look's border. Focus.Lay sets its width.
+	f.lines, f.darks = {}, {}
+	for i = 1, 4 do
+		f.lines[i] = f.edge:CreateTexture(nil, "OVERLAY", nil, 7)
+		f.darks[i] = f.edge:CreateTexture(nil, "OVERLAY", nil, 6)
+		Theme.Paint(f.lines[i], UI.colors.hot, 1)
+		Theme.Paint(f.darks[i], 0, 0, 0, LINE.EDGE_A)
+	end
 	-- The look's face goes on a frame that never shows, so only the border is drawn.
 	f.away = CreateFrame("Frame", nil, f)
 	f.away:Hide()
 	if f.shyLook then UI.LookFace(f.shyLook, f.away, f.away) end
+	Focus.Art()
 	local T = Focus.TAB
 	local tab = CreateFrame("Frame", nil, f)
 	f.tab = tab
@@ -6501,32 +6726,41 @@ function Focus.Build()
 	tab:EnableMouse(true)
 	tab:SetScript("OnMouseDown", Focus.Pass("OnMouseDown"))
 	tab:SetScript("OnMouseUp", Focus.Pass("OnMouseUp"))
-	tab.name = UI.Text(tab, "", Plate.SIZE, true, UI.colors.head)
+	tab.name = UI.Text(tab, "", UI.HEAD.window.text, true, UI.colors.head)
 	tab.name:SetWordWrap(false)
 	tab.name:SetPoint("LEFT", T.pad, 0)
 	tab.settings = UI.Button(tab, "Settings", 80, function() HUD.WantPanel(true) end)
-	local wide = tab.settings.text and tab.settings.text:GetStringWidth()
-	if not wide or issecretvalue(wide) then wide = 60 end
-	tab.settings:SetSize(math.ceil(wide) + 2 * T.pad, T.button)
-	tab.settings:SetPoint("LEFT", tab.name, "RIGHT", T.gap, 0)
+	Focus.Fit()   -- Focus.Say anchors it
 	tab.more = UI.Text(tab, "", T.more, false, UI.colors.dim)
 	tab.more:SetWordWrap(false)
 	tab.more:SetPoint("LEFT", tab.settings, "RIGHT", T.gap, 0)
 	return f
 end
 
+-- Sizes the tab's Settings button to its text.
+function Focus.Fit()
+	local b, T = Focus.frame.tab.settings, Focus.TAB
+	local wide = b.text and Theme.LetterNow(b.text):GetUnboundedStringWidth()
+	if not wide or issecretvalue(wide) then wide = 60 end
+	b:SetSize(math.ceil(wide) + 2 * T.pad, T.button)
+end
+
 -- Sets the tab's text: the piece's name, and next to it its place or size during a drag or resize (nil: nothing).
+-- Everything is measured again when tab.wide is nil (Plate.Refit).
 function Focus.Say(name, more)
 	local tab = Focus.frame.tab
 	if tab.said == name and tab.also == more and tab.wide then return end
 	local T = Focus.TAB
 	if tab.said ~= name or not tab.wide then
+		if not tab.wide then Focus.Fit() end
 		tab.name:SetText(name or "")
-		local wide = tab.name:GetStringWidth()
+		-- The name gets no width: a string with one is cut when its last letter leans out of the measured width, as in a
+		-- slanted font. So the button is anchored to the tab, at the measured width.
+		local wide = Theme.LetterNow(tab.name):GetUnboundedStringWidth()
 		if not wide or issecretvalue(wide) then wide = 40 end
-		-- A fixed width, so HUD.Tab's sum for the button's place is right.
-		tab.name:SetWidth(math.ceil(wide))
-		tab.named = T.pad + math.ceil(wide) + T.gap + tab.settings:GetWidth() + T.pad
+		wide = math.ceil(wide)
+		tab.settings:SetPoint("LEFT", tab, "LEFT", T.pad + wide + T.gap, 0)
+		tab.named = T.pad + wide + T.gap + tab.settings:GetWidth() + T.pad
 	end
 	if tab.also ~= more then
 		tab.more:SetText(more or "")
@@ -6559,6 +6793,12 @@ function Focus.Lay()
 		f:ClearAllPoints()
 		f:SetPoint("TOPLEFT", m, "TOPLEFT", x1, y1)
 		f:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", x2, y2)
+	end
+	if f.per ~= per then
+		f.per = per
+		local line, edge = UI.Px(LINE.HELD, per, 1), UI.Px(LINE.EDGE, per, 1)
+		Overlay.Ring(f.lines, f, -line, line)
+		Overlay.Ring(f.darks, f, -line - edge, line + 2 * edge)
 	end
 	local r = Focus.rect
 	r[1], r[2], r[3], r[4] = L, B, R - L, T - B
@@ -6970,11 +7210,9 @@ end
 -- watch.run fades the outlines in over LINE.FADE seconds when Edit Mode opens, and flashes the piece HUD.OpenAt goes to.
 watch.FLASH = { ON = 0.18, TIMES = 2 }   -- seconds a flash is on (and off), and how many flashes
 function watch.Fade(k)
-	for _, box in ipairs(boxes) do
-		if box.mover then box.mover:SetAlpha(k) end
-	end
+	Plate.fade = k
+	Plate.Dims()
 	Plate.layer:SetAlpha(k)
-	overlay:SetAlpha(k)
 end
 watch.runner = CreateFrame("Frame")
 watch.run = Shy.Driver(watch.runner, "hud: lines come up", function(elapsed)
@@ -7110,7 +7348,7 @@ function HUD.Create(def)
 	box.emptyFn = def.empty or (def.top and def.top.empty) or nil
 	box:SetSize(def.width, def.height)
 	box.madeWidth = def.width
-	box:SetFrameStrata("MEDIUM")
+	box:SetFrameStrata(def.strata or "MEDIUM")
 	box:SetClampedToScreen(def.place == nil)   -- with def.place its addon decides where it goes
 	box:SetMovable(true)   -- for StartMoving (StartDrag)
 	if box.window then
@@ -7137,6 +7375,7 @@ function HUD.Create(def)
 		Mover(box)
 	end
 	boxes[#boxes + 1] = box
+	if box.id ~= nil and not Edge.byId[box.id] then Edge.byId[box.id] = box end
 	box.addon = def.addon or MadeBy()
 	if watch.placed[box.id] then watch.Placed(box) end
 	HUD.Apply(box)
@@ -7265,6 +7504,15 @@ local function Retire(box)
 			break
 		end
 	end
+	if box.id ~= nil and Edge.byId[box.id] == box then
+		Edge.byId[box.id] = nil
+		for _, each in ipairs(boxes) do
+			if each.id == box.id then
+				Edge.byId[box.id] = each
+				break
+			end
+		end
+	end
 	if box.mover then box.mover:Hide() end
 	if selected == box then Select(nil) end
 	box.activeFn = function() return false end
@@ -7281,6 +7529,7 @@ function HUD.Adopt(frame, def)
 	local box = setmetatable({
 		id = def.id, title = title, foreign = frame, activeFn = def.active, home = {},
 		plain = def.plain, still = def.mover == false, editMode = def.editMode, generic = def.generic, ghost = def.ghost,
+		vacant = def.vacant or (HUD.Frames and frame.itemFramePool ~= nil and HUD.Frames.Vacant) or nil,
 		group = def.group or (HUD.Frames and HUD.Frames.Group and HUD.Frames.Group(frame)) or nil,
 		extent = def.extent, seatless = def.seat == false or nil, bars = def.bars == true or nil, host = def.host or nil,
 		scalable = def.scale == true, homeScale = frame:GetScale(),
@@ -7378,6 +7627,7 @@ function HUD.Adopt(frame, def)
 	end
 	if not box.still then Mover(box) end
 	boxes[#boxes + 1] = box
+	if box.id ~= nil and not Edge.byId[box.id] then Edge.byId[box.id] = box end
 	HUD.Apply(box)
 	if def.shows and Shy.Visible then Shy.Visible.Piece(box, def.shows) end
 	if def.top and Shy.Top and Shy.Top.Created then Shy.Top.Created(box) end
@@ -8192,8 +8442,14 @@ end
 function HUD.Find(id)
 	local edge = Edge.hosts[id]   -- the screen's top or bottom edge as a host
 	if edge then return edge end
-	for _, box in ipairs(boxes) do
-		if box.id == id then return box end
+	local box = Edge.byId[id]
+	if box and box.id == id then return box end
+	-- No box has this id, or an id was changed after its box was added.
+	for i = 1, #boxes do
+		if boxes[i].id == id then
+			Edge.byId[id] = boxes[i]
+			return boxes[i]
+		end
 	end
 end
 
@@ -8444,18 +8700,19 @@ end
 
 -- Makes a piece use its home (HUD.SetHome) instead of docking to the host in its definition. The player can still dock it.
 -- Fires "SHY_HUD_FIXED" when that changes. Call it before HUD.SetHome.
---   room   { width, height, growsRight }: the room it has there, in UIParent units, kept as box.fixed. nil: it docks to
---          the host in its definition again
+--   room   { width, height, growsRight, growsUp, scale }: the room it has there, in UIParent units, kept as box.fixed.
+--          scale: the one its home has (HUD.SetHome), nil for 1. nil: it docks to the host in its definition again
 function HUD.Fix(box, room)
 	local was = box.fixed
 	if room == nil and was == nil then return end
-	if room and was and was[1] == room[1] and was[2] == room[2] and was[3] == room[3] then return end
+	if room and was and was[1] == room[1] and was[2] == room[2] and was[3] == room[3] and was[4] == room[4]
+		and was[5] == room[5] then return end
 	if room and not was then
 		box.madeDock, box.dock = box.dock, nil
 	elseif not room then
 		box.madeDock, box.dock = nil, box.madeDock
 	end
-	box.fixed = room and { room[1], room[2], room[3] } or nil
+	box.fixed = room and { room[1], room[2], room[3], room[4], room[5] } or nil
 	Shy:Fire("SHY_HUD_FIXED", box)
 end
 
@@ -8542,8 +8799,10 @@ function HUD.SetStill(box, on)
 	on = on and true or false
 	if on then
 		local saved = Saved(box)
-		if saved and (saved.x or saved.scale) then
+		if saved and (saved.x or saved.scale or (box.partOf and saved.dockTo)) then
 			saved.x, saved.y, saved.top, saved.scale = nil, nil, nil, nil
+			-- A part can have been dropped against another piece.
+			if box.partOf then saved.dock, saved.dockTo, saved.along, saved.snug, saved.order = nil, nil, nil, nil, nil end
 			Edge.Drop(saved)
 			HUD.Apply(box)
 		end
@@ -8865,6 +9124,16 @@ end
 
 -- The piece whose place it takes while that one is turned off, or nil (Vacant).
 function HUD.Vacated(box) return Vacant(box) end
+-- Whether a piece keeps its seat beside a host that's off or hidden (seq.Keeps). Housings ask for every piece, so the
+-- check without frame calls comes first.
+function HUD.Keeping(box)
+	local docks = HUD.Docks
+	if not (docks and docks.Keeps and docks.Keeps(box)) then return false end
+	local host = Host(box)
+	if not host or host.edge or host.foreign then return false end
+	local shown = host:IsShown()
+	return not issecretvalue(shown) and not shown and seq.Keeps(box, host)
+end
 
 -- Whether a `stack` piece takes up room in its stack now: it shows, or only its "When it shows" rule hides it.
 function HUD.TakesRoom(box)
@@ -9164,20 +9433,146 @@ end
 -- shows in grey, so the player can turn it on.
 --   HUD.Groups()           returns { { id, label, count, on }, ... } in the order of the panel, "everything" last
 --   HUD.SetGroup(id, on)   fires "SHY_HUD_GROUPS"
-Show.ORDER = { "target", "cast", "buffs", "party", "raid", "pet", "boss", "special", "alerts", "loot", "trackers" }
-Show.LABEL = { target = "Target and focus", cast = "Cast bars", buffs = "Buffs and debuffs", party = "Party", raid = "Raid",
+Show.ORDER = { "target", "cast", "swing", "buffs", "party", "raid", "pet", "boss", "special", "alerts", "loot", "trackers" }
+Show.LABEL = { target = "Target and focus", cast = "Cast bars", swing = "Swing timers", buffs = "Buffs and debuffs", party = "Party", raid = "Raid",
 	pet = "Pet", boss = "Boss and arena", special = "Special bars", alerts = "Alerts and warnings", loot = "Loot",
 	trackers = "Trackers", everything = "Everything" }
 Show.ALWAYS = "screen"
-Show.START = { target = true, cast = true, party = true, raid = true, loot = true }
+Show.lands = false   -- whether a drop now would put the dragged part back into its group (Show.Home)
+Show.LEAST = 4   -- a visible game frame narrower or lower than this has nothing in it, so it only gets an outline if asked for
+Show.START = { target = true, cast = true }
 
 function Show.Kept()
 	return core.db.hudUp or Show.START
 end
 
--- Whether a piece always shows in Edit Mode. One without a group does too, or the player couldn't reach it.
+-- Whether a piece always shows in Edit Mode. One without a group does too, or the player couldn't reach it. So does a part
+-- that was taken out of its group (HUD.SetPart).
 function Show.Screen(box)
-	return box.group == nil or box.group == Show.ALWAYS
+	return box.group == nil or box.group == Show.ALWAYS or box.partOut == true
+end
+
+-- The group a piece belongs to: the piece itself if it has parts, the group of a joined part, else nil.
+function Show.Group(box)
+	if not box then return nil end
+	if rawget(box, "partSet") then return box end
+	return not box.partOut and box.partOf or nil
+end
+
+-- Whether a joined part can be reached now: its group or a part joined to it is picked, and it has a place there.
+function Show.Inside(box)
+	local group = not box.partOut and box.partOf
+	local parts = group and rawget(group, "partSet")
+	if not parts or Show.Group(dragging or selected) ~= group then return false end
+	return parts.seat(box) ~= nil
+end
+
+-- Updates the movers of a group's joined parts. nil does nothing.
+function Show.Joined(group)
+	local parts = group and rawget(group, "partSet")
+	if not parts then return end
+	for _, box in ipairs(parts.list()) do
+		if box.still then Show.Mover(box) end
+	end
+	Focus.Nest()
+	Plate.Dirty()
+end
+
+-- The same after the pick went from `was` to `now`. Both can be nil.
+function Show.Parts(was, now)
+	local from, to = Show.Group(was), Show.Group(now)
+	if from == to then return end
+	Show.Joined(from)
+	Show.Joined(to)
+end
+
+-- Outlines the place a dragged part has in its group: dashed with its name, and a full line while a drop would put it
+-- back. nil hides it. Show.lands: whether it would go back now.
+function Show.Home(box)
+	local h = Show.home
+	local parts = box and box.partOf and rawget(box.partOf, "partSet")
+	local l, b, w, tall
+	if parts then l, b, w, tall = parts.seat(box) end
+	if not l then
+		Show.lands = false
+		if h and h:IsShown() then
+			h.overlay:Look("empty")
+			h:Hide()
+		end
+		return
+	end
+	if not h then
+		h = CreateFrame("Frame", nil, UIParent)
+		Show.home = h
+		h:Hide()
+		Focus.Stand(h, "HIGH", Plate.LEVEL)
+		h.overlay = HUD.Overlay(h)
+		h.name = UI.Words(h, UI.TitleFont(Plate.SIZE), UI.colors.text, { world = true, wrap = false, justify = "CENTER" })
+	end
+	if h.words ~= box.title then
+		h.words = box.title
+		h.name:SetText(box.title or "")
+		h.l = nil
+	end
+	if h.l ~= l or h.b ~= b or h.w ~= w or h.tall ~= tall then
+		h.l, h.b, h.w, h.tall = l, b, w, tall
+		h:ClearAllPoints()
+		h:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l, b)
+		h:SetSize(w, tall)
+		h.name:ClearAllPoints()
+		-- Above the place if it's too small for the name.
+		local wide = h.name:GetStringWidth()
+		if issecretvalue(wide) or not wide or wide + 2 * Plate.FIT > w or tall < Plate.TALL then
+			h.name:SetPoint("BOTTOM", h, "TOP", 0, Plate.GAP)
+		else
+			h.name:SetPoint("CENTER")
+		end
+		h.overlay.w, h.overlay.h = w, tall
+		h.overlay:Paint()
+	end
+	Show.lands = parts.lands(box) == true
+	h.overlay:Look(Show.lands and "picked" or "empty")
+	h:Show()
+end
+
+-- Parts of a piece, like the rows of the cooldown manager. A part is joined (built into its group, and moved with it) or
+-- out (placed by the player like any other piece).
+--   HUD.SetPart(box, group, out)   group: the group's box, or nil for a part this character doesn't have. Does nothing
+--                                  if nothing changed. A part that is out always shows in Edit Mode, whatever is picked
+--                                  under Show. Call it after the part's state and SetStill, because it asks box.hidesRow
+--   group.partSet                    a table from the group's addon:
+--     list() -> { box, ... }       the parts this character has, joined and out, in order. It can be the same table each time
+--     seat(box) -> l, b, w, h      the part's place in the group in UIParent units, also while it's out. nil: it has none
+--     lands(box) -> bool           whether the dragged part would go back if dropped now. Runs on every step of a drag
+--     take(box), back(box), all()  take a part out, put it back, put all back
+--     move(box, step, ask) -> bool moves a joined part one place in the order (-1 up, 1 down). false if it can't. ask: only
+--                                  check
+--   box.hidesRow(setting) -> bool  hides one of the game's settings from the part's panel (Theirs.lua)
+-- A joined part has a mover only while its group or another joined part is picked, even if it's `still`. A drag takes it
+-- out: its addon changes the part's state on SHY_HUD_MOVED.
+-- Bus: "SHY_HUD_PART" (box) after a change.
+function HUD.SetPart(box, group, out)
+	group = group or false
+	out = group and out == true
+	if (box.partOf or false) == group and (box.partOut or false) == out then return end
+	local was, before = box.partOut == true, box.partOf or nil
+	box.partOf, box.partOut = group, out
+	-- Unsaved values of settings the panel hides now couldn't be seen or undone there.
+	if was and not out and HUD.Theirs and HUD.Theirs.DropHidden then HUD.Theirs.DropHidden(box) end
+	if unlocked then
+		Show.Follow(box)
+		-- The picked part may have been the reason the others could be reached.
+		if box == selected then Show.Joined(group or before) end
+		Plate.Dirty()
+	end
+	Shy:Fire("SHY_HUD_PART", box)
+end
+
+-- Returns the group of a part, and whether it's out. nil for any other piece.
+function HUD.PartOf(box)
+	local group = box and box.partOf
+	if not (group and rawget(group, "partSet")) then return nil end
+	return group, box.partOut == true
 end
 
 function Show.On(group)
@@ -9294,16 +9689,17 @@ end
 ---------------------------------------------------------------------------
 -- Plate: the names of the pieces in Edit Mode
 ---------------------------------------------------------------------------
--- The name is in the middle of its piece. If the piece is smaller than its name, the name goes above it on a dark
--- plate, or below it at the top of the screen. Names are never cut and never touch. Where two would, the one of the
--- smaller piece goes above. A name without any room only shows while the mouse is over the piece, on the chip. The
--- picked piece has no name, because its panel has it. A dragged piece has the chip above it, with its position or size.
+-- Only empty places have a name at rest, in the middle. If the place is smaller than its name, the name goes above it on
+-- a dark plate, or below it at the top of the screen. Names are never cut and never touch. Where two would, the one of
+-- the smaller place goes above. Every other piece, and a place without room for its name, shows it on the chip while the
+-- mouse is over it. The picked piece has its name on its tab. A dragged piece has the chip above it, with its position or
+-- size.
 
 -- The left and bottom of a name (wide x tall) for one way: "CENTER", "ABOVE" or "BELOW". nil if there is no room.
 -- sw, sh: the size of the screen. All in UIParent units.
 function Plate.At(o, way, wide, tall, sw, sh)
 	local x = math.max(0, math.min(o.l + o.w / 2 - wide / 2, sw - wide))
-	local off = Plate.GAP + (o.out or 0) + LINE.WIDE + LINE.EDGE
+	local off = Plate.GAP + LINE.EDGE
 	local y
 	if way == "CENTER" then
 		if wide > o.w then return nil end
@@ -9395,7 +9791,7 @@ function Plate.MakeChip()
 	chip.up, chip.fits, chip.words, chip.said, chip.px, chip.py = false, false, false, false, false, false
 	chip.strata, chip.level, chip.wide, chip.tall, chip.way, chip.to, chip.dx, chip.dy = false, false, false, false, false, false, false, false
 	UI.Panel(chip, { looks = true, brackets = false, line = false })
-	chip.name = UI.Text(chip, "", Plate.SIZE, true, UI.colors.head)
+	chip.name = UI.Text(chip, "", UI.HEAD.window.text, true, UI.colors.head)
 	chip.name:SetWordWrap(false)
 	chip.name:SetPoint("TOP", 0, -Plate.CHIP.top)
 	chip.more = UI.Text(chip, "", UI.TYPE.note, false, UI.colors.dim)
@@ -9412,12 +9808,15 @@ function Plate.Chip(o, words, more, above)
 			chip.up = false
 			chip:Hide()
 		end
-		Plate.chipOn = nil
+		Plate.chipOn = false
 		return
 	end
 	if not chip then chip = Plate.MakeChip() end
 	if chip.words ~= words or chip.said ~= more or not chip.fits then
-		chip.name:SetText(words)
+		if chip.words ~= words or not chip.fits then
+			chip.name:SetText(words)
+			Theme.LetterNow(chip.name)
+		end
 		chip.more:SetText(more or "")
 		chip.more:SetShown(more ~= nil)
 		local wide, also = chip.name:GetStringWidth(), more and chip.more:GetStringWidth() or 0
@@ -9450,12 +9849,24 @@ function Plate.Chip(o, words, more, above)
 		chip:Show()
 	end
 end
+-- Makes the chip and the tab measure their text again. A theme can change the font.
+function Plate.Refit()
+	if Plate.chip then Plate.chip.fits = false end
+	local tab = Focus.frame and Focus.frame.tab
+	if not tab then return end
+	tab.wide = nil
+	if unlocked and Focus.box then
+		Focus.Say(tab.said, tab.also)
+		Focus.Lay()
+	end
+end
 -- one, two: its height with one or two lines. level: above the picked piece and its handles.
 Plate.CHIP = { pad = 10, top = 5, one = 24, two = 40, level = 9600,
 	soon = 0.1 }   -- seconds after Edit Mode first opens that it is made
 
 -- A piece's position as text for the player. The last one is kept, because this runs on every step of a drag.
 function Plate.Where(box)
+	if box == dragging and Show.lands then return Plate.HOME end
 	if box == dragging and box.docking and box.docking.words then return box.docking.words end
 	if box == dragging and Hand.why then return Hand.why end
 	local across, x, up, y = HUD.Stands(box)
@@ -9474,26 +9885,10 @@ function Plate.Where(box)
 	return text
 end
 Plate.FREE = "Free, "
+Plate.HOME = "goes back in"
 
--- Numbers for pieces that are docked together:
---   tag       font size of a tag, the short name of a docked piece
---   longest   a title of one word up to this length is used as the tag
---   reach     pieces up to this far apart share one outline
---   seam, inset, rest   width of the line between two of them, its distance from their corners, and its alpha
-Plate.GROUP = { tag = math.floor(Plate.SIZE * 0.75 + 0.5), longest = 8, reach = 32, seam = 2, inset = 8, rest = 0.55 }
-
--- The tag of a piece: `tag` from its def, the number of an action bar, or a short title. "" if it has none.
-function Plate.Tag(box)
-	if box.tag ~= nil then return box.tag or "" end
-	local title = box.title or ""
-	if box.tagFor == title then return box.tagCache end
-	local tag = title:match("^Bar (%d+)$") or title:match("^Action Bar (%d+)$")
-	if not tag then
-		tag = (#title <= Plate.GROUP.longest and not title:find(" ", 1, true)) and title or ""
-	end
-	box.tagFor, box.tagCache = title, tag
-	return tag
-end
+-- Pieces of a group up to this far apart, in UIParent units, share one line.
+Plate.REACH = 16
 
 -- Follows the hosts of a docked piece up to the last one, the root of its group. Stops at a dragged piece, because that
 -- has left its group.
@@ -9508,17 +9903,7 @@ function Plate.Root(box)
 	return root
 end
 
--- The name to show for a piece. A docked piece only shows its tag (o.tagged) until the mouse is over it or it is picked.
-function Plate.Named(o)
-	local box = o.box
-	o.tagged = nil
-	local docked = box and box ~= dragging and box.dockedOn and DockSide(box) and Host(box)
-	if not docked or o.state == "hover" or o.state == "picked" then return o.said end
-	o.tagged = true
-	return Plate.Tag(box)
-end
-
--- Strip number `i` of a piece's part of the group outline, created when needed: a line and its dark border.
+-- Strip number `i` of a piece's part of the group's line, created when needed: the line and its dark edge.
 function Plate.Strip(o, i)
 	local segs = o.segs
 	if not segs then
@@ -9527,22 +9912,44 @@ function Plate.Strip(o, i)
 	end
 	local s = segs[i]
 	if not s then
-		s = { line = o.frame:CreateTexture(nil, "BORDER"), dark = o.frame:CreateTexture(nil, "BORDER", nil, -1) }
+		s = { line = o.frame:CreateTexture(nil, "BORDER"), dark = o.frame:CreateTexture(nil, "BORDER", nil, -1), up = false }
+		s.line:Hide()
+		s.dark:Hide()
 		Theme.Paint(s.dark, 0, 0, 0, LINE.EDGE_A)
 		segs[i] = s
 	end
 	return s
 end
 
--- Finds the parts of one edge that other pieces of the group cover, so the outline can leave them out. The edge goes
+-- Shows the first n strips. back: its piece is picked, so the strips step back like the other outlines.
+function Plate.Segs(o, n, color, back)
+	local segs = o.segs
+	local a = back and LINE.A * LINE.BACK or LINE.A
+	for i = 1, #segs do
+		local seg = segs[i]
+		local up = i <= n
+		if seg.up ~= up then
+			seg.up = up
+			seg.line:SetShown(up)
+			seg.dark:SetShown(up)
+		end
+		if up and (seg.ink ~= color or seg.a ~= a) then
+			seg.ink, seg.a = color, a
+			Theme.Paint(seg.line, color, a)
+			Theme.Paint(seg.dark, 0, 0, 0, back and LINE.EDGE_A * LINE.BACK or LINE.EDGE_A)
+		end
+	end
+end
+
+-- Finds the parts of one edge that other pieces cover, so the outline can leave them out. The edge goes
 -- from a to b at position `at`; `flat` means it is horizontal. Fills Plate.cut with pairs of start and end, sorted by
 -- start, and returns how many there are.
 Plate.cut = { n = 0 }
-function Plate.Runs(a, b, at, flat, own, group)
+function Plate.Runs(a, b, at, flat, own, all)
 	local n = 0
 	local spans = Plate.cut
-	for _, q in ipairs(group) do
-		if q ~= own then
+	for _, q in ipairs(all) do
+		if q ~= own and not q.inside then
 			local lo, hi, across1, across2
 			if flat then lo, hi, across1, across2 = q.gl, q.gr, q.gb, q.gt else lo, hi, across1, across2 = q.gb, q.gt, q.gl, q.gr end
 			if at > across1 and at < across2 and hi > a and lo < b then
@@ -9564,7 +9971,7 @@ function Plate.Runs(a, b, at, flat, own, group)
 	return n
 end
 
--- Places strip `i` of a piece's outline from x1, y1 to x2, y2 (UIParent units), with its dark border around it. It is
+-- Places strip `i` of a piece's outline from x1, y1 to x2, y2 (UIParent units), with its dark edge around it. It is
 -- anchored to `to`, whose scale relative to UIParent is `s`.
 function Plate.Run(o, i, x1, y1, x2, y2, s, to)
 	local seg = Plate.Strip(o, i)
@@ -9580,21 +9987,76 @@ function Plate.Run(o, i, x1, y1, x2, y2, s, to)
 	seg.dark:SetSize((x2 - x1 + 2 * E) / s, (y2 - y1 + 2 * E) / s)
 end
 
--- Draws one outline around each group of docked pieces, and the lines between them. Runs when Edit Mode opens and when a
--- piece or a dock changes, but not on the steps of a drag, since a group moves as one.
-Plate.groups = { byRoot = {}, roots = {}, pool = {} }   -- pool: the lists, reused each time
+-- The housing behind a piece, if it is visible, and its left, bottom, right and top.
+function Plate.House(box)
+	local H = Shy.Housings
+	local h = H and (H.Around(box) or H.Groups.Of(box))
+	if not (h and h.frame and h.frame:IsShown()) then return nil end
+	local alpha = h.frame:GetEffectiveAlpha()
+	if issecretvalue(alpha) or alpha < 0.05 then return nil end
+	local l, b, r, t = h:Rect()
+	if not l then return nil end
+	return h, l, b, r, t
+end
+
+-- Whether a piece's line is just its four edges, which its normal outline draws: nothing covers a part of it, it isn't in
+-- a housing and it hasn't grown toward another one (Plate.Meet).
+function Plate.Alone(o, drawn, W)
+	if o.gl ~= o.l or o.gb ~= o.b or o.gr ~= o.l + o.w or o.gt ~= o.b + o.h then return false end
+	local half = W / 2
+	return Plate.Runs(o.gl, o.gr, o.gt - half, true, o, drawn) + Plate.Runs(o.gl, o.gr, o.gb + half, true, o, drawn)
+		+ Plate.Runs(o.gb, o.gt, o.gl + half, false, o, drawn) + Plate.Runs(o.gb, o.gt, o.gr - half, false, o, drawn) == 0
+end
+
+-- Closes the gap between two rects of a group that are side by side, by growing the smaller one into the other. gl, gb, gr
+-- and gt are what grows, rl, rb, rr and rt the rects before. W: width of the line.
+function Plate.Meet(a, b, W)
+	local across = math.min(a.rr, b.rr) - math.max(a.rl, b.rl)
+	local up = math.min(a.rt, b.rt) - math.max(a.rb, b.rb)
+	if up > 0 and across <= W and across >= -Plate.REACH then
+		local small, big = a, b
+		if a.rt - a.rb > b.rt - b.rb then small, big = b, a end
+		if small.rl < big.rl then
+			small.gr = math.max(small.gr, big.rl + 2 * W)
+		else
+			small.gl = math.min(small.gl, big.rr - 2 * W)
+		end
+	elseif across > 0 and up <= W and up >= -Plate.REACH then
+		local small, big = a, b
+		if a.rr - a.rl > b.rr - b.rl then small, big = b, a end
+		if small.rb < big.rb then
+			small.gt = math.max(small.gt, big.rb + 2 * W)
+		else
+			small.gb = math.min(small.gb, big.rt - 2 * W)
+		end
+	end
+end
+
+-- Draws one line around each group of docked pieces, on the edges of their panels. A housing counts as one panel, for all
+-- pieces in it, and the first of them draws its part of the line. Where pieces overlap, no line goes through the other
+-- one, so a small piece inside a bigger one has no line until the mouse is over it (o.inside is set on it). Empty places
+-- keep their dashes and don't count. Runs when Edit Mode opens and when a piece or a dock changes, but not on the steps
+-- of a drag, since a group moves as one.
+--   pool     the lists in byRoot, reused each time
+--   drawn    every piece with a rect
+--   houses   housing -> the `turn` it was last counted in
+Plate.groups = { byRoot = {}, roots = {}, pool = {}, houses = setmetatable({}, { __mode = "k" }), drawn = {}, turn = 0 }
 function Plate.Groups()
-	local byRoot, roots, pool, cut = Plate.groups.byRoot, Plate.groups.roots, Plate.groups.pool, Plate.cut
+	local G = Plate.groups
+	local byRoot, roots, pool, houses, cut = G.byRoot, G.roots, G.pool, G.houses, Plate.cut
 	for i = #roots, 1, -1 do
 		local list = byRoot[roots[i]]
 		for k = #list, 1, -1 do list[k] = nil end
 		byRoot[roots[i]] = nil
 		roots[i] = nil
 	end
+	local turn = G.turn + 1
+	G.turn = turn
+	local drawn, count = G.drawn, 0
 	for _, o in ipairs(Plate.all) do
-		o.group = nil
+		o.joined, o.inside = nil, nil
 		local box = o.box
-		if box and o.laid and not o.hidden then
+		if box and o.laid and not o.hidden and not o.vacant and box ~= dragging then
 			local root = Plate.Root(box)
 			local list = byRoot[root]
 			if not list then
@@ -9604,120 +10066,122 @@ function Plate.Groups()
 				byRoot[root] = list
 				roots[n] = root
 			end
-			list[#list + 1] = o
-		end
-	end
-	local W = LINE.WIDE
-	for _, root in ipairs(roots) do
-		local list = byRoot[root]
-		local grouped = #list > 1
-		-- e: how far the outline is from the pieces. At least half the widest gap between two of them, so their parts of the
-		-- outline meet.
-		local e = LINE.OFF
-		if grouped then
-			for _, o in ipairs(list) do
-				local box = o.box
-				local host = box ~= root and Host(box)
-				local ho = host and host.mover and host.mover.overlay
-				if ho and ho.laid then
-					local side, gap = box.dockedOn, 0
-					if side == "BOTTOM" then gap = ho.b - (o.b + o.h)
-					elseif side == "TOP" then gap = o.b - (ho.b + ho.h)
-					elseif side == "LEFT" then gap = ho.l - (o.l + o.w)
-					elseif side == "RIGHT" then gap = o.l - (ho.l + ho.w) end
-					if gap > 0 and gap <= Plate.GROUP.reach then e = math.max(e, gap / 2 + 1) end
-				end
+			local h, l, b, r, t = Plate.House(box)
+			o.joined = true
+			local first = not (h and houses[h] == turn)
+			if h then
+				houses[h] = turn
+			else
+				l, b, r, t = o.l, o.b, o.l + o.w, o.b + o.h
+			end
+			if first then
+				o.rl, o.rb, o.rr, o.rt = l, b, r, t
+				list[#list + 1] = o
+				count = count + 1
+				drawn[count] = o
 			end
 		end
-		local E = e + W
-		for _, o in ipairs(list) do
-			o.group = grouped and list or nil
-			if grouped then o.gl, o.gb, o.gr, o.gt = o.l - E, o.b - E, o.l + o.w + E, o.b + o.h + E end
+	end
+	for i = #drawn, count + 1, -1 do drawn[i] = nil end
+	local W, game = UI.Px(LINE.WIDE, UI.Per(UIParent), 1), UI.LookGameArt()
+	for _, o in ipairs(drawn) do
+		o.gl, o.gb, o.gr, o.gt = o.rl, o.rb, o.rr, o.rt
+		for _, q in ipairs(drawn) do
+			-- Of two with the same rect only the later one keeps its line.
+			if q ~= o and not q.inside and q.rl <= o.rl + W and q.rb <= o.rb + W and q.rr >= o.rr - W and q.rt >= o.rt - W then
+				o.inside = true
+				break
+			end
 		end
-		for _, o in ipairs(list) do
-			local runs = 0
-			if grouped then
-				local to = o.over or o.frame
-				local s = o.frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
-				if issecretvalue(s) or not s or s <= 0 then s = 1 end
-				-- Sides: 1 top, 2 bottom, 3 left, 4 right.
-				for side = 1, 4 do
-					local flat = side <= 2
-					local at = side == 1 and o.gt or side == 2 and o.gb or side == 3 and o.gl or o.gr
-					local a, b = flat and o.gl or o.gb, flat and o.gr or o.gt
-					local mid = side == 1 and at - W / 2 or side == 2 and at + W / 2 or side == 3 and at + W / 2 or at - W / 2
-					local n = Plate.Runs(a, b, mid, flat, o, list)
-					local from = a
-					for k = 1, n + 1 do
-						local stop = k <= n and cut[2 * k - 1] or b
-						if stop - from > W then
-							runs = runs + 1
-							if flat then
-								local y1 = side == 1 and at - W or at
-								Plate.Run(o, runs, from, y1, stop, y1 + W, s, to)
-							else
-								local x1 = side == 3 and at or at - W
-								Plate.Run(o, runs, x1, from, x1 + W, stop, s, to)
-							end
-						end
-						if k <= n then from = math.max(from, cut[2 * k]) end
+	end
+	for _, o in ipairs(Plate.all) do
+		if o.laid and o.vacant and o.box and o.box.still then
+			-- A joined part is on its group. Only the one under the mouse or picked is outlined.
+			o.inside = true
+		elseif o.laid and o.vacant and o.box and Show.Screen(o.box) then
+			local covered = 0
+			for _, q in ipairs(drawn) do
+				local w = math.min(o.l + o.w, q.rr) - math.max(o.l, q.rl)
+				local h = math.min(o.b + o.h, q.rt) - math.max(o.b, q.rb)
+				if w > 0 and h > 0 and not q.inside then covered = covered + w * h end
+			end
+			if covered >= LINE.COVERED * o.w * o.h then o.inside = true end
+		end
+	end
+	-- Of two empty places on each other, only the larger one keeps its outline and name. A smaller one whose group the
+	-- player turned on under Show keeps them too, or the choice would seem to do nothing.
+	local every = Show.On("everything")
+	for i, o in ipairs(Plate.all) do
+		if o.laid and o.vacant and o.box and not o.inside and (Show.Screen(o.box) or not every and Show.START[o.box.group]) then
+			local size = o.w * o.h
+			for k, q in ipairs(Plate.all) do
+				if q ~= o and q.laid and q.vacant and q.box and not q.hidden and not q.inside then
+					local w = math.min(o.l + o.w, q.l + q.w) - math.max(o.l, q.l)
+					local h = math.min(o.b + o.h, q.b + q.h) - math.max(o.b, q.b)
+					local more = q.w * q.h - size
+					if w > 0 and h > 0 and w * h >= LINE.COVERED * size and (more > 0 or more == 0 and k < i) then
+						o.inside = true
+						break
 					end
 				end
-				Plate.Seam(o, root, s, to)
-			else
-				o.seamOn = nil
 			end
-			-- A piece that was in no group before either doesn't need Paint.
-			local same = not grouped and not o.grouped
-			o.runs = runs > 0 and runs or nil
-			o.grouped = grouped or nil
-			if not same then Plate.Paint(o) end
 		end
 	end
-	-- Pieces that have left their group get their normal outline back.
+	for _, root in ipairs(roots) do
+		local list = byRoot[root]
+		for i = 1, #list do
+			for k = i + 1, #list do
+				if not (list[i].inside or list[k].inside) then Plate.Meet(list[i], list[k], W) end
+			end
+		end
+	end
+	for _, o in ipairs(drawn) do
+		o.runs = nil
+		if not (o.inside or game) and Plate.Alone(o, drawn, W) then
+			o.joined = nil
+		elseif not (o.inside or game) then
+			local runs, to = 0, o.over or o.frame
+			local s = o.frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+			if issecretvalue(s) or not s or s <= 0 then s = 1 end
+			-- Sides: 1 top, 2 bottom, 3 left, 4 right.
+			for side = 1, 4 do
+				local flat = side <= 2
+				local at = side == 1 and o.gt or side == 2 and o.gb or side == 3 and o.gl or o.gr
+				local a, b = flat and o.gl or o.gb, flat and o.gr or o.gt
+				local mid = (side == 1 or side == 4) and at - W / 2 or at + W / 2
+				local n = Plate.Runs(a, b, mid, flat, o, drawn)
+				local from = a
+				for k = 1, n + 1 do
+					local stop = k <= n and cut[2 * k - 1] or b
+					if stop - from > W then
+						runs = runs + 1
+						if flat then
+							local y1 = side == 1 and at - W or at
+							Plate.Run(o, runs, from, y1, stop, y1 + W, s, to)
+						else
+							local x1 = side == 3 and at or at - W
+							Plate.Run(o, runs, x1, from, x1 + W, stop, s, to)
+						end
+					end
+					if k <= n then from = math.max(from, cut[2 * k]) end
+				end
+			end
+			o.runs = runs
+		end
+	end
 	for _, o in ipairs(Plate.all) do
-		if not o.group and o.grouped then
-			o.grouped, o.runs, o.seamOn = nil, nil, nil
-			Plate.Paint(o)
+		if o.laid or o.joined or o.grouped then
+			o.grouped = o.joined
+			if not o.joined then o.runs = nil end
+			o:Paint()
 		end
 	end
-end
-
--- Places the line in the gap between a docked piece and its host. o.seamOn says whether there is one.
-function Plate.Seam(o, root, s, to)
-	local box = o.box
-	local host = box ~= root and Host(box)
-	local ho = host and host.mover and host.mover.overlay
-	o.seamOn = nil
-	if not (ho and ho.laid) then return end
-	local G, side = Plate.GROUP, box.dockedOn
-	local x1, y1, x2, y2
-	if side == "BOTTOM" or side == "TOP" then
-		local lo, hi = math.max(o.l, ho.l) + G.inset, math.min(o.l + o.w, ho.l + ho.w) - G.inset
-		local y = side == "BOTTOM" and (o.b + o.h + ho.b) / 2 or (o.b + ho.b + ho.h) / 2
-		x1, y1, x2, y2 = lo, y - G.seam / 2, hi, y + G.seam / 2
-	else
-		local lo, hi = math.max(o.b, ho.b) + G.inset, math.min(o.b + o.h, ho.b + ho.h) - G.inset
-		local x = side == "LEFT" and (o.l + o.w + ho.l) / 2 or (o.l + ho.l + ho.w) / 2
-		x1, y1, x2, y2 = x - G.seam / 2, lo, x + G.seam / 2, hi
-	end
-	if x2 <= x1 or y2 <= y1 then return end
-	if not o.seam then o.seam = o.frame:CreateTexture(nil, "BORDER", nil, 1) end
-	local ox, oy, w, h = (x1 - o.l) / s, (y1 - o.b) / s, (x2 - x1) / s, (y2 - y1) / s
-	if o.seamTo ~= to or o.seamOx ~= ox or o.seamOy ~= oy or o.seamW ~= w or o.seamH ~= h then
-		o.seamTo, o.seamOx, o.seamOy, o.seamW, o.seamH = to, ox, oy, w, h
-		local t = o.seam
-		t:ClearAllPoints()
-		t:SetPoint("BOTTOMLEFT", to, "BOTTOMLEFT", ox, oy)
-		t:SetSize(w, h)
-	end
-	o.seamOn = true
 end
 
 -- Whether a rect (UIParent units) overlaps neither the Edit Mode panel nor the outline of a piece other than `own`. Uses
 -- the positions from the last Plate.Lay.
 function Plate.Free(x, y, w, h, own)
-	local reach = LINE.OFF + LINE.WIDE + LINE.EDGE
+	local reach = Plate.GAP
 	if toolbar:IsShown() then
 		local l, b, tw, th = Rect(toolbar)
 		if l and x < l + tw and l < x + w and y < b + th and b < y + h then return false end
@@ -9731,49 +10195,6 @@ function Plate.Free(x, y, w, h, own)
 		end
 	end
 	return true
-end
-
--- Shows the right outline for a piece: a full one, or in a group its strips of the group outline. With the mouse over
--- it, a piece in a group shows both.
-function Plate.Paint(o)
-	local on = not o.hidden and not o.aside and not o.bare
-	local grouped = o.grouped
-	local own = on and (not grouped or o.state == "hover")
-	for i = 1, 4 do
-		o.lines[i]:SetShown(own)
-		if o.darks[i] then o.darks[i]:SetShown(own) end
-	end
-	local runs, segs = o.runs or 0, o.segs
-	if segs then
-		local off = o.off == true
-		for i = 1, #segs do
-			local seg = segs[i]
-			local up = on and grouped and i <= runs or false
-			if seg.up ~= up then
-				seg.up = up
-				seg.line:SetShown(up)
-				seg.dark:SetShown(up)
-			end
-			if up and seg.off ~= off then
-				seg.off = off
-				Theme.Paint(seg.line, off and UI.colors.dim or UI.colors.hot)
-			end
-		end
-	end
-	if o.seam then
-		local up = on and grouped and o.seamOn or false
-		if o.seamUp ~= up then
-			o.seamUp = up
-			o.seam:SetShown(up)
-		end
-		if up then
-			local hot = o.state == "hover"
-			if o.seamHot ~= hot then
-				o.seamHot = hot
-				Theme.Paint(o.seam, Theme.Accent, hot and 1 or Plate.GROUP.rest)
-			end
-		end
-	end
 end
 
 -- Runs on each step of a drag or resize. Updates the position or size shown for that piece, on its tab if it is picked,
@@ -9803,12 +10224,21 @@ function Plate.Hand(box)
 	Measure.Lay()
 end
 
--- Hides the names that the frame of the picked piece covers, and shows the others again.
+-- Returns true if the frame of the picked piece or the chip covers part of this outline's name, else nil. The chip of a
+-- dragged piece doesn't count, because it moves every frame.
+function Plate.Covered(o)
+	local p, chip = o.plate, Plate.chip
+	if o.box ~= Focus.box and Focus.Covers(p.x, p.y, p.wide, p.tall) then return true end
+	if not Plate.chipOn or Plate.chipOn == o or HUD.InHand() then return nil end
+	return (p.x < chip.px + chip.wide and chip.px < p.x + p.wide and p.y < chip.py + chip.tall and chip.py < p.y + p.tall) or nil
+end
+
+-- Hides the names that are covered, and shows the others again.
 function Plate.Under()
 	local at = Plate.at
 	for i = 1, #at do
 		local o = at[i]
-		local under = (o.box ~= Focus.box and Focus.Covers(o.plate.x, o.plate.y, o.plate.wide, o.plate.tall)) or nil
+		local under = Plate.Covered(o)
 		if o.under ~= under then
 			o.under = under
 			Plate.Shown(o, o.way ~= nil and o.state ~= "picked" and not o.aside and not under)
@@ -9822,7 +10252,7 @@ function HUD.SaySize(box, words)
 	local m = box and box.mover
 	if words and not (unlocked and m and m:IsShown() and m.overlay) then return false end
 	local was = Plate.sizing
-	Plate.sizing, Plate.sized = words and box or nil, words
+	Plate.sizing, Plate.sized = words and box or false, words or false
 	-- Its example may have to show or hide.
 	if was ~= Plate.sizing then
 		if was then Show.Follow(was) end
@@ -9848,22 +10278,11 @@ function Plate.Lay()
 			o.l, o.b, o.w, o.h = l, b, w, h
 			if o.box ~= nil and (o.box == dragging or o.box == Plate.sizing) then hand = o elseif o.state == "hover" then hot = o end
 		end
-		o.laid = up
-		local named = up and Plate.Named(o)
-		-- "" is a docked piece without a tag. Its label is only created once the mouse is over it.
-		if up and named ~= "" then
+		o.laid, o.vacant = up, o:Empty()
+		if up and o.vacant then
 			o:Named()
-			-- Small and dim only for a shortened name, like "2" for "Bar 2".
-			local compact = (o.tagged and named ~= o.said) and true or false
-			if o.tagFont ~= compact then
-				o.tagFont = compact
-				o.label:SetFontObject(UI.TitleFont(compact and Plate.GROUP.tag or Plate.SIZE))
-				Theme.Ink(o.label, compact and UI.colors.dim or UI.colors.text)
-			end
-			if o.plate.said ~= named then
-				o.plate.said = named
-				o.label:SetText(named)
-			end
+			if o.drawn == "dash" then o:Dash() end   -- the dashes depend on its size
+			if o.box then Plate.Dim(o.box) end
 			n = n + 1
 			items[n] = o
 			local wide = o.label:GetStringWidth()
@@ -9876,7 +10295,13 @@ function Plate.Lay()
 		end
 	end
 	for i = #items, n + 1, -1 do items[i] = nil end
-	Plate.Groups()
+	-- During a drag the lines stay as they are, except the dragged piece's.
+	if HUD.InHand() then
+		local held = dragging and dragging.mover and dragging.mover.overlay
+		if held then held:Paint() end
+	else
+		Plate.Groups()
+	end
 	-- The position or size of the dragged piece goes on its tab if it is picked, else on the chip.
 	local tabbed = hand ~= nil and hand.box == Focus.box and Focus.frame ~= nil
 	if hand and not tabbed then
@@ -9902,7 +10327,7 @@ function Plate.Lay()
 		-- Plate.WAYS[1] is "CENTER". Skipped if the piece is smaller than its name.
 		local first = (o.fits <= o.w and Plate.SIZE <= o.h) and 1 or 2
 		local way, x, y, wide, tall
-		for c = first, 3 do
+		for c = o.inside and 4 or first, 3 do
 			local tw, tt = o.fits + 2 * (Plate.BACK.x - Plate.FIT), Plate.TALL + 2 * Plate.BACK.y
 			if c == 1 then tw, tt = o.fits, math.min(Plate.TALL, o.h) end
 			local tx, ty = Plate.At(o, Plate.WAYS[c], tw, tt, sw, sh)
@@ -9921,26 +10346,18 @@ function Plate.Lay()
 			at[laid] = o
 			o.plate.x, o.plate.y = x, y
 			Plate.Put(o.plate, o, way, x, y, wide, tall, Plate.Level(o))
-			local back = way ~= "CENTER"
-			if o.plate.backed ~= back then
-				o.plate.backed = back
-				if back and not o.plate.back then
-					local tex = o.plate:CreateTexture(nil, "BACKGROUND")
-					tex:SetAllPoints()
-					Theme.Paint(tex, UI.colors.bg, Plate.BACK.a)
-					o.plate.back = tex
-				end
-				if o.plate.back then o.plate.back:SetShown(back) end
-			end
 		end
 		o.way = way
 		-- The picked piece keeps the place for its name, so the other names don't move when the pick changes.
-		o.under = (way ~= nil and o.box ~= Focus.box and Focus.Covers(x, y, wide, tall)) or nil
+		o.under = way ~= nil and Plate.Covered(o) or nil
 		Plate.Shown(o, way ~= nil and o.state ~= "picked" and not o.aside and not o.under)
 	end
 	for i = #at, laid + 1, -1 do at[i] = nil end
-	-- The piece under the mouse shows its name on the chip if there was no room for it.
-	if not hand and hot and not hot.way and hot.state == "hover" then Plate.Chip(hot, hot.said) end
+	hot = hot or Plate.theirs
+	if not hand and hot and Plate.Chips(hot) then
+		Plate.Chip(hot, hot.said, nil, not hot.vacant)
+		Plate.Under()
+	end
 	Measure.Lay()
 end
 -- Runs Plate.Lay on the frame after Plate.Dirty. During a drag it runs once at the start, for the chip or the tab, and
@@ -9977,9 +10394,17 @@ function Plate.Moved()
 	end
 end
 for _, event in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_RESIZED", "SHY_HUD_SCALED", "SHY_HUD_PLACES", "SHY_HUD_RELAID", "SHY_HUD_SAMPLES",
-	"SHY_HUD_BARE", "SHY_HUD_GROUPS" }) do
+	"SHY_HUD_BARE", "SHY_HUD_GROUPS", "SHY_HOUSINGS" }) do
 	Shy:On(event, Plate.Dirty)
 end
+-- A theme can switch between our line and the game's highlight.
+Shy:On("SHY_THEME", function()
+	for _, o in ipairs(Plate.all) do o:Paint() end
+	Focus.Art()
+	guides.Dress()
+	Plate.Refit()
+	Plate.Dirty()
+end)
 Shy:On("SHY_HUD_SIZING", function(box) Plate.Hand(box) end)
 
 -- Where a piece's name is. Returns whether it shows, "CENTER", "ABOVE" or "BELOW", its left, bottom and width, the width
@@ -10002,7 +10427,7 @@ end
 --   where        "CENTER", "ABOVE" or "BELOW"
 --   midX, midY   the middle of the piece
 --   box          nil for a highlight of the game
---   on           what is behind it: "fade", "card" (the piece is empty) or "chip"
+--   on           "place" if it is in its place, or "chip" for a dark plate above or below it
 --   ink          alpha of the text
 function HUD.Plates()
 	Plate.Lay()
@@ -10011,18 +10436,18 @@ function HUD.Plates()
 		local _, _, _, ink = o.label:GetTextColor()
 		if o.state ~= "picked" and not o.aside and not o.under then list[#list + 1] = { words = o.label:GetText(), left = o.plate.x, bottom = o.plate.y, width = o.plate.wide, tall = o.plate.tall,
 			wide = o.label:GetStringWidth(), where = o.way, midX = o.l + o.w / 2, midY = o.b + o.h / 2, box = o.box,
-			on = o.way ~= "CENTER" and "chip" or (o:Empty() and "card" or "fade"), ink = ink } end
+			on = o.way ~= "CENTER" and "chip" or "place", ink = ink } end
 	end
 	return list
 end
 
--- Returns what covers a piece in Edit Mode: "card" for an empty one, else the alpha of its shade, 0 while it is picked.
--- Then the left, bottom, width and height of its mover. nil if the mover is hidden.
-function HUD.Shade(box)
+-- Returns how a piece's outline is drawn (o.drawn in Overlay:Paint), then the left, bottom, width and height of its mover.
+-- nil if the mover is hidden.
+function HUD.Mark(box)
 	local m = box.mover
 	local o = m and m.overlay
-	if not (o and o.face and m:IsShown()) then return nil end
-	return o.shade, Rect(m)
+	if not (o and o.dressed and m:IsShown()) then return nil end
+	return o.drawn, Rect(m)
 end
 
 -- What the chip shows and where, or nil while it is hidden.
@@ -10035,7 +10460,7 @@ function HUD.Chip()
 end
 
 ---------------------------------------------------------------------------
--- Measure: distances around the dragged or picked piece
+-- Measure: distances around the piece being moved or sized
 ---------------------------------------------------------------------------
 -- A line with a number goes to the nearest piece on each side and to the nearest edges of the screen. If the piece is
 -- centered on the screen, the middle line of the screen shows too.
@@ -10114,9 +10539,23 @@ function Measure.Say(x, y, gap, side)
 	end
 end
 
--- Draws all lines and numbers for the dragged piece, else the picked one, or hides them.
+-- Shows the distances of a piece for a moment, after an arrow key moved it.
+Measure.STAY = 1.2   -- seconds
+Measure.MOST = 6     -- the most distances shown at once: four to other pieces, two to the screen's edges
+function Measure.Nudged(box)
+	Measure.nudged, Measure.stamp = box, (Measure.stamp or 0) + 1
+	local stamp = Measure.stamp
+	C_Timer.After(Measure.STAY, function()
+		if Measure.stamp ~= stamp then return end
+		Measure.nudged = nil
+		Measure.Lay()
+	end)
+	Measure.Lay()
+end
+
+-- Draws all lines and numbers for the piece being dragged, sized or nudged, or hides them.
 function Measure.Lay()
-	local box = unlocked and not HUD.bare and (dragging or selected) or nil
+	local box = unlocked and not HUD.bare and (dragging or Plate.sizing or Measure.nudged) or nil
 	local l, b, w, h
 	if box and box.mover and box.mover:IsShown() then l, b, w, h = Rect(Face(box)) end
 	Measure.used, Measure.said, Measure.mid = 0, 0, false
@@ -10249,7 +10688,6 @@ local function Unlock(on, along)
 		Focus.Wait(nil)
 		Focus.clicked = nil
 	end
-	overlay:SetShown(on)
 	toolbar:SetShown(on and not along)
 	watch:SetShown(on)
 	watch.flash = nil
@@ -10262,11 +10700,18 @@ local function Unlock(on, along)
 	if on and not Plate.chip and not Plate.chipSoon then
 		Plate.chipSoon = true
 		C_Timer.After(Plate.CHIP.soon, function()
-			Plate.chipSoon = nil
+			Plate.chipSoon = false
 			if not unlocked then return end
 			Plate.MakeChip()
 			-- The tables a drag fills with the measurements of the other pieces.
 			for i = #Hand.others + 1, #boxes do Hand.others[i] = Hand.Entry() end
+			-- Lines and numbers for the distances. Measure.Lay hides them again.
+			Measure.used, Measure.said = 0, 0
+			for i = 1, Measure.MOST do
+				Measure.Line(0, 0, 1, false, Measure.NEAR)
+				Measure.Say(0, 0, i)
+			end
+			Measure.Lay()
 		end)
 	end
 	if on then
@@ -10807,10 +11252,10 @@ function HUD.LayoutButton(parent, width, text, reload)
 	return b
 end
 
--- Keys in Edit Mode. The arrow keys move the picked box by 1, with Shift by half a grid step. Escape cancels a drag or
--- closes Shy's Edit Mode, not the game's. Other keys go on to the game. Another file can handle keys first by wrapping
--- HUD.KeyDown(key), which returns true for a key it has used.
-local NUDGE = { UP = { 0, 1 }, DOWN = { 0, -1 }, LEFT = { -1, 0 }, RIGHT = { 1, 0 } }
+-- Keys in Edit Mode. The arrow keys move the picked box by 1, with Shift by 10, as in the game's Edit Mode. Escape cancels
+-- a drag or closes Shy's Edit Mode, not the game's. Other keys go on to the game. Another file can handle keys first by
+-- wrapping HUD.KeyDown(key), which returns true for a key it has used. LayoutBar.lua does so for the other uses of Escape.
+local NUDGE = { UP = { 0, 1 }, DOWN = { 0, -1 }, LEFT = { -1, 0 }, RIGHT = { 1, 0 }, far = 10 }
 local keys = CreateFrame("Frame", nil, UIParent)
 keys:SetFrameStrata("FULLSCREEN_DIALOG")
 keys:EnableKeyboard(true)
@@ -10828,8 +11273,9 @@ keys:SetScript("OnKeyDown", function(self, key)
 		HUD.SetUnlocked(false)
 	elseif step and selected then
 		self:SetPropagateKeyboardInput(false)
-		local by = IsShiftKeyDown() and GRID / 2 or 1
+		local by = IsShiftKeyDown() and NUDGE.far or 1
 		Nudge(selected, step[1] * by, step[2] * by)
+		Measure.Nudged(selected)
 	else
 		self:SetPropagateKeyboardInput(true)
 	end
@@ -10844,7 +11290,6 @@ function HUD.Bare(on)
 	if HUD.bare == on then return end
 	HUD.bare = on
 	local out = unlocked and not on
-	overlay:SetShown(out)
 	toolbar:SetShown(out and not alongside)
 	Samples.Mode()
 	for _, box in ipairs(boxes) do HUD.Update(box) end

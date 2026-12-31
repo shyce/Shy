@@ -14,7 +14,8 @@
 -- hide, move or reparent them, and never anchor the pull, the panel or the catcher to a game frame. While they're
 -- faded out, the catcher covers them so you can't click what you can't see. Their keys still work.
 --
--- All drawers are open while you arrange the screen. Don't also give a drawer's frames to Immersion's fade: it fades
+-- All drawers are open while you arrange the screen, except an `over` drawer in Shy's Edit Mode: it opens while its box
+-- (`carry`) or one of its frames is picked, so it doesn't cover the pieces under it. Don't also give a drawer's frames to Immersion's fade: it fades
 -- UIParent, so they fade with it already.
 --
 --   Shy.Drawer.Create{ id, title,
@@ -82,6 +83,7 @@ local hooked = {}       -- frames with a SetAlpha hook
 local overrides = {}    -- id -> "open" | "tucked", from D.SetDefault
 local writing = false   -- the SetAlpha calls are ours
 local editing, unlocked = false, false   -- arranging the screen: the game's Edit Mode, ours
+local picked            -- the HUD box picked in our Edit Mode
 local covered = false   -- the world map fills the screen
 local driver
 
@@ -142,9 +144,21 @@ local function Held(d)
 	return d.held ~= nil and d.held() == true
 end
 
+-- Whether Edit Mode opens it. See the top of the file for `over` drawers.
+local function Arranged(d)
+	if editing or not unlocked then return editing end
+	if not d.over then return true end
+	if picked == nil then return false end
+	if picked == d.carry then return true end
+	for _, frame in ipairs(d.list) do
+		if Shy.HUD.Adopted(frame) == picked then return true end
+	end
+	return false
+end
+
 -- Whether it should be open right now.
 local function Out(d)
-	return not covered and (Pinned(d) or editing or unlocked or Held(d))
+	return not covered and (Pinned(d) or Arranged(d) or Held(d))
 end
 
 -- Whether the pull is the panel's header right now (see the top of the file). The panel is then as wide as the pull,
@@ -851,7 +865,15 @@ local function Start()
 	end, D)
 	Shy:On("SHY_HUD_LAYOUT", function(on)
 		unlocked = on and true or false
+		if not unlocked then picked = nil end
 		D.ApplyAll()
+	end)
+	Shy:On("SHY_HUD_PICKED", function(box)
+		picked = box
+		if not unlocked then return end
+		for _, d in ipairs(order) do
+			if d.on and d.over and Out(d) ~= (d.want == true) then d:Apply() end
+		end
 	end)
 	Shy:On("SHY_HUD_COVERED", function(on)
 		covered = on and true or false

@@ -24,6 +24,7 @@
 --   Pager.lua      the main bar's page arrows
 --   Retire.lua     hides the game's bars
 --   Keys.lua       points the game's key binds at our buttons
+--   Stack.lua      keeps room for the game's experience bar between the main bar and what is over it
 --   Import.lua     copies the game's bars the first time
 --   Follow.lua     keeps the same bars on as the game's settings
 --   Options.lua    settings
@@ -85,7 +86,7 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = "Interface\\AddOns\\ShyBars\\Media\\ShyBarsSmall",
 	savedVariables = "ShyBarsDB",
 	share = { settings = "on keys macros counts numbers range leave gloss frames active afford affordColor fit casts tips bars",
-		mine = "imported unread followed" },
+		mine = "imported unread followed room" },
 	defaults = {
 		on = true,
 		imported = false,   -- the game's bars were copied
@@ -177,6 +178,7 @@ function T:Apply()
 	end
 	ns.Bar.Provide()
 	ns.Bar.ApplyAll()
+	ns.Stack.Apply()
 	ns.Override.Apply()
 	local main = ns.Bar.Get("bar1")
 	-- Laying out the main bar already applied its arrows, unless that's waiting for combat to end.

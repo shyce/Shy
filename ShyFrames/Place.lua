@@ -184,6 +184,72 @@ local function LayoutRect(layout, kind)
 	return left, bottom, left + w, bottom + h, x, y, a.point
 end
 
+-- Whether the rules that came after version 6.3.0 apply: places nearer the middle on the game's Modern, its planned room
+-- for the party and the raid, and cells that shrink to their room even with a size or shape you saved. False until a
+-- layout is picked, so an update moves and resizes nothing. Without ShyDock only a new account has them.
+-- P.picture: true while GameHomes works out a layout for a picture of it. Picking it applies the rules.
+function P.NewPlaces()
+	if P.picture then return true end
+	local new = Shy.Console.NewPlaces()
+	if new == nil then return T.db.newPlaces == true end
+	return new
+end
+
+-- The planned room for the party and the raid while no layout of ours is in use, in UI units. The game's Modern and Classic
+-- both have its group frames there, under the top left corner.
+--   left, top   from the screen's left and top edge: right of the raid manager's tab
+--   foot        from the bottom: over the chat's tabs, the player frame and, on screens at least `tall` high, the threat meter
+--   you, gap    the room ends `gap` left of the space for your character (ShyDock's Console.CHARACTER), which is `you` of the
+--               width of a 16:9 screen as tall as this one to each side of the middle
+local GAME_ROOM = { left = 26, top = 147, foot = { low = 358, high = 468 }, tall = 900, you = 0.11, wide = 16 / 9, gap = 4 }
+-- How far the game's chat reaches in from the left edge, with its borders. A healing grid as a row stays between it and the
+-- same distance on the right.
+local GAME_CHAT = 485
+-- Small screens on the game's Modern: under `under` units tall and at least `shape` times as wide as tall. At its default
+-- place there, your frame would be behind the chat, your target's behind the quests and the focus partly off the screen.
+-- They go up beside your character, above the chat, and ShyDock's set for that size is written for these places.
+--   player, target, focus   how far each moves from the game's place, in UI units: right, up
+--   pet      how much nearer to the middle your pet and your target's target are than the frame over them
+--   scale    the size of all of them, next to the game's
+--   room     the right edge of the group's room from the middle: it ends beside your frame
+local SMALL = { under = 900, shape = 1.7, player = { 183, 70 }, target = { -184, 69 }, focus = { -256, -52 }, pet = 48,
+	scale = 0.93, room = -324 }
+
+-- Whether a layout has a frame where the game's Modern puts it: its default place, measured from the bottom middle.
+local function OnModern(layout, kind)
+	local index = Enum.EditModeUnitFrameSystemIndices and Enum.EditModeUnitFrameSystemIndices[SYSTEM[kind][2]]
+	for _, system in ipairs(layout and index and layout.systems or {}) do
+		if system.system == Enum.EditModeSystem.UnitFrame and system.systemIndex == index then
+			local at = system.anchorInfo
+			return system.isInDefaultPosition and at and at.relativePoint == "BOTTOM" or false
+		end
+	end
+	return false
+end
+
+-- Whether SMALL applies to a frame.
+local function Small(layout, kind)
+	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
+	return P.NewPlaces() and height < SMALL.under - 0.5 and width >= SMALL.shape * height and OnModern(layout, kind)
+end
+
+-- Returns left, bottom, right and top from the middle of the screen's bottom edge.
+function P.GameRoom()
+	local r, W, H = GAME_ROOM, UIParent:GetWidth(), UIParent:GetHeight()
+	local right = -math.min(W, H * r.wide) * r.you - r.gap
+	if Small(GameLayout(), "player") then right = math.min(right, SMALL.room) end
+	return r.left - W / 2, H < r.tall - 1 and r.foot.low or r.foot.high, right, H - r.top
+end
+
+-- Whether the layout says that the game's party frames are where the game puts them. False if it can't be read.
+local function Unmoved(layout)
+	local index = Enum.EditModeUnitFrameSystemIndices and Enum.EditModeUnitFrameSystemIndices.Party
+	for _, system in ipairs(layout and index and layout.systems or {}) do
+		if system.system == Enum.EditModeSystem.UnitFrame and system.systemIndex == index then return system.isInDefaultPosition == true end
+	end
+	return false
+end
+
 -- GameHomes: the homes while no layout of ours is in use (on Modern, Classic or a layout you made). Each frame goes
 -- where that layout has the game's:
 --   player, target, focus   centered on the game frame's art
@@ -254,6 +320,18 @@ local function Put(at, point, relative, x, y)
 	return at
 end
 
+-- The game's Modern puts your frame beside the chat, and our border round the chat covers its portrait. Your frame and your
+-- target's are `by` nearer to the middle while the layout has them at the game's default place, on screens at least `tall`
+-- and `shape` times as wide as tall. ShyDock's sets for those screens are written for that.
+local ASIDE = { by = 36, tall = 1080, shape = 1.7, player = 1, target = -1 }
+-- Returns how far right and up a frame moves. On small screens that's SMALL's.
+local function Aside(layout, kind)
+	if Small(layout, kind) then return SMALL[kind][1], SMALL[kind][2] end
+	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
+	if not (ASIDE[kind] and P.NewPlaces()) or height < ASIDE.tall - 0.5 or width < ASIDE.shape * height or not OnModern(layout, kind) then return 0, 0 end
+	return ASIDE[kind] * ASIDE.by, 0
+end
+
 -- given: a layout from C_EditMode to use instead of the one you're on (T:GamePlaces). Returns nil while a layout of ours
 -- is in use (unless `given`), or if the game's frames can't be read.
 local function GameHomes(given)
@@ -271,6 +349,7 @@ local function GameHomes(given)
 	local k = (pr - pl) / PET.PLAYER
 	local across = L.GameArt("player").box[3] * k
 	local fit = math.max(FIT.least, math.min(FIT.most, across / (L.Size("player") * T.db.size)))
+	if Small(layout, "player") then fit = fit * SMALL.scale end
 	local size = T.db.size * fit
 	local homes = gamed.homes
 	homes.partyWidth, homes.fit = L.CELL.squad[1] * T.db.size, fit
@@ -279,7 +358,8 @@ local function GameHomes(given)
 		local left, bottom, right, top = GameAt(kind)
 		if not left or right <= left or top <= bottom then return nil end
 		local dx, dy = ArtBox(kind)
-		local x, y = (left + right) / 2 + dx * k, (bottom + top) / 2 + dy * k
+		local aside, up = Aside(layout, kind)
+		local x, y = (left + right) / 2 + dx * k + aside, (bottom + top) / 2 + dy * k + up
 		local width, height = L.Size(kind)
 		Put(homes[kind], "CENTER", "BOTTOM", x - half, y)
 		local e = ends[kind]
@@ -288,13 +368,20 @@ local function GameHomes(given)
 	local left, _, _, top = GameAt("party")   -- only the corner: it has no size while nobody is in it
 	if not left then return nil end
 	Put(homes.party, "TOPLEFT", "BOTTOM", left - half, top)
+	-- The limits of the planned room (P.GameRoom), unless the party was moved in Edit Mode.
+	homes.partyMost, homes.partyTall = nil, nil
+	if P.NewPlaces() and Unmoved(layout) then
+		local _, foot, edge = P.GameRoom()
+		homes.partyMost, homes.partyTall = edge - (left - half), top - foot
+	end
 	local _, pet = L.Size("pet")
 	-- Your pet goes under your frame with the right ends lined up, or where you moved the game's pet frame in Edit Mode.
 	local _, _, _, petIn, petTop = ArtBox("pet")
 	local _, fb = GameAt("player")
-	local top = fb + (PET.Y - petTop) * k
+	local _, up = Aside(layout, "player")
+	local top = fb + (PET.Y - petTop) * k + up
 	local drop = ends.player[2] - top   -- how far below your frame it starts, for your target's target too
-	local right = ends.player[3]
+	local right = ends.player[3] + (Small(layout, "player") and SMALL.pet or 0)
 	do
 		local l, _, r, t = Saw("pet", LayoutRect(layout, "pet"))
 		if l and r > l then right, top = r - petIn * k, t - petTop * k end
@@ -302,7 +389,8 @@ local function GameHomes(given)
 	-- The box has room for the mood ring past the frame's right end (ns.MoodSpan).
 	Put(homes.pet, "TOPRIGHT", "BOTTOM", right - half + ns.MoodSpan(fit), top)
 	Put(homes.focus, "TOPLEFT", "BOTTOM", ends.player[1] - half, ends.player[2] - 2 * P.SEAM - pet * size)
-	Put(homes.targettarget, "TOPLEFT", "BOTTOM", ends.target[1] - half, ends.target[2] - drop)
+	Put(homes.targettarget, "TOPLEFT", "BOTTOM", ends.target[1] - half - (Small(layout, "target") and SMALL.pet or 0),
+		ends.target[2] - drop)
 	do
 		-- If the layout doesn't place the focus, the home above stays. The game's frame is only read without a layout:
 		-- it's hidden while ours replaces it, and right after a setup it may not be in place yet.
@@ -313,7 +401,8 @@ local function GameHomes(given)
 			-- Centered on the art's box like your target, at the focus's scale.
 			local dx, dy = ArtBox("focus")
 			local s = k * L.Scale("focus")
-			Put(homes.focus, "CENTER", "BOTTOM", (l + r) / 2 + dx * s - half, (b + t) / 2 + dy * s)
+			local aside, up = Aside(layout, "focus")
+			Put(homes.focus, "CENTER", "BOTTOM", (l + r) / 2 + dx * s - half + aside, (b + t) / 2 + dy * s + up)
 		end
 	end
 	homes.game = true
@@ -339,13 +428,15 @@ end
 --   shapes   the shapes to try, best first
 --   wide     the room's width in UIParent units. nil: the cells keep their default width
 --   home     nil: PartyHome works it out from the box's size
---   tall     the height of a written room, in UIParent units. The cells shrink to fit it. nil: no limit
+--   tall     the height of a planned room, in UIParent units. The cells shrink to fit it. nil: no limit
+--   most     the widest the party gets with a cell size you saved, in UIParent units. nil: no limit, as before P.NewPlaces
 local OWN = { edge = 30, wide = 165 }   -- the default column: past the raid manager's tab, and its width
 local COLUMN, ROW = { "column" }, { "row" }
 -- What Room returns, refilled on every call. Copy it to keep it.
 local roomed = {}
-local function Roomed(shape, shapes, wide, home, tall)
+local function Roomed(shape, shapes, wide, home, tall, most)
 	roomed.shape, roomed.shapes, roomed.wide, roomed.home, roomed.tall = shape, shapes, wide, home, tall
+	roomed.most = P.NewPlaces() and most or nil
 	return roomed
 end
 local function Room()
@@ -358,12 +449,16 @@ local function Room()
 	if room and upright and room.column then room = room.column end
 	if room then
 		return Roomed(room.shape, room.shapes or (room.shape == "row" and ROW or COLUMN), room[3] - room[1], room.home,
-			room.written and room[4] - room[2] or nil)
+			room.written and room[4] - room[2] or nil, room[3] - room[1])
 	end
 	local role = RoleHomes()
-	if role then return Roomed("column", COLUMN, role.partyWidth, role.party) end
-	if ns.Grid() and not upright then return Roomed("row", ROW, nil, nil) end
-	return Roomed("column", COLUMN, OWN.wide, nil)
+	if role then return Roomed("column", COLUMN, role.partyWidth, role.party, role.partyTall, role.partyMost) end
+	if ns.Grid() and not upright then
+		local five = 5 * L.CELL.grid[1] * T.db.size + 4 * P.SEAM   -- never less than five default cells
+		return Roomed("row", ROW, nil, nil, nil, math.max(five, UIParent:GetWidth() - 2 * GAME_CHAT))
+	end
+	local _, _, edge = P.GameRoom()
+	return Roomed("column", COLUMN, OWN.wide, nil, nil, edge - (OWN.edge - UIParent:GetWidth() / 2))
 end
 
 local function Shape(room)
@@ -378,8 +473,9 @@ end
 
 -- Plan returns a box's width and height in layout units, and each frame's offset in it (from its top left, y down).
 -- The party is a row, a column or a grid (L.SQUARE across, one more with five seats), filled from the top left. A column
--- is as wide as its room, and a row's cells share the room's width. A size you set (Own) wins over both. Each cell has
--- room above it for its icons (ns.CellRise).
+-- is as wide as its room, and a row's cells share the room's width. A size you saved (Own) is used instead, but as long as
+-- the box is at its home the cells are never larger than fit the room. A row you picked for a column's room isn't limited.
+-- Each cell has room above it for its icons (ns.CellRise).
 -- The healing grid's box only fits the cells that hold someone. Empty seats are past its end, so a cell can still show
 -- if someone joins in combat.
 
@@ -457,10 +553,22 @@ local function Plan(def)
 	wornW, wornH = Own()
 	L.Cell(wornW, wornH)
 	width, height = L.Size("party")
+	local square = total > 2 * L.SQUARE and L.SQUARE + 1 or L.SQUARE   -- a grid's cells across
+	-- limited: the box is at its home, in a shape that has to stay inside the room.
+	local party = P.boxes.party
+	local limited = P.NewPlaces() and not (party and HUD.IsPlaced(party)) and (shape == room.shape or shape == "grid")
+	if limited and room.most and (wornW or shape ~= room.shape) then
+		local across = shape == "grid" and math.min(square, total) or shape == "row" and total or 1
+		local share = math.floor((room.most / size - (across - 1) * gap) / across)
+		if width > share then
+			L.Cell(math.max(L.CELL_LEAST[L.UNITS.party.layout][1], share), wornH)
+			width, height = L.Size("party")
+		end
+	end
 	local rise, foot = ns.CellRise(), grid and 0 or ns.Plate.PetFoot()
-	-- A written room also limits the height. Counts every seat, taken or not, so the size is the same in any group.
-	if room.tall and shape == room.shape and not wornH then
-		local down = shape == "column" and total or 1
+	-- A planned room also limits the height. Counts every seat, taken or not, so the size is the same in any group.
+	if room.tall and (limited or shape == room.shape and not wornH) then
+		local down = shape == "column" and total or shape == "grid" and math.ceil(total / square) or 1
 		local least, most = L.CELL_LEAST[L.UNITS.party.layout][2], (room.tall / size - (down - 1) * gap) / down
 		while rise + height + foot > most and height > least do
 			L.Cell(nil, math.max(least, height - 1))
@@ -470,8 +578,8 @@ local function Plan(def)
 	end
 	local spots, kept = wipe(planned.spots), planned.at
 	laid.shape, laid.total, laid.roomShape, laid.roomWide, laid.roomed = shape, total, room.shape, room.wide, true
-	laid.roomTall = room.tall
-	laid.across = total > 2 * L.SQUARE and L.SQUARE + 1 or L.SQUARE
+	laid.roomTall, laid.roomMost = room.tall, room.most
+	laid.across = square
 	laid.rise, laid.gap, laid.count, laid.foot = rise, gap, count, foot
 	laid.cells = grid and math.max(1, count) or total
 	laid.middle = shape == "row" and not grid and count > 0
@@ -495,7 +603,9 @@ end
 -- Returns [kind] = { left, bottom, right, top } from the screen's bottom left, without the frames you turned off, or nil
 -- if the layout can't be read.
 function T:GamePlaces(layout)
+	P.picture = true
 	local homes = GameHomes(layout)
+	P.picture = nil
 	local out = homes and {} or nil
 	local half = UIParent:GetWidth() / 2
 	for kind in pairs(homes and P.boxes or {}) do
@@ -503,10 +613,23 @@ function T:GamePlaces(layout)
 		if T.db.units[kind] ~= false and at and at[1] then
 			local w, h, k
 			if kind == "party" then
-				-- As Room and Plan have it on a game layout: a column unless you picked a shape, cells at default size.
+				-- As Room and Plan have it on a game layout: a column unless you picked a shape. The cells have the default
+				-- size, or the largest that fits the room (partyMost, partyTall).
 				local cell, pick = L.CELL[L.UNITS.party.layout], T.db.partyShape
-				w, h = Span(cell[1], cell[2], (pick == "row" or pick == "grid") and pick or "column")
+				local shape = (pick == "row" or pick == "grid") and pick or "column"
 				k = T.db.size
+				w, h = cell[1], cell[2]
+				if homes.partyTall and shape ~= "row" then
+					local least, total = L.CELL_LEAST[L.UNITS.party.layout], laid.total
+					local across = shape == "grid" and math.min(laid.across, total) or 1
+					local down = math.ceil(total / across)
+					if shape == "grid" then
+						w = math.max(least[1], math.min(w, math.floor((homes.partyMost / k - (across - 1) * laid.gap) / across)))
+					end
+					local most = (homes.partyTall / k - (down - 1) * laid.gap) / down
+					h = math.max(least[2], math.min(h, math.floor(most - laid.rise - (laid.foot or 0))))
+				end
+				w, h = Span(w, h, shape)
 			else
 				w, h = L.Size(kind)
 				k = T.db.size * homes.fit * L.Scale(kind)
@@ -650,7 +773,8 @@ local partyAt = {}   -- the default home, reused
 local function PartyHome(x, over)
 	local room = Room()
 	-- The cells were laid out for a different room. P.Home does it again, out of combat.
-	if laid.roomed and (laid.roomShape ~= room.shape or laid.roomWide ~= room.wide or laid.roomTall ~= room.tall) then
+	if laid.roomed and (laid.roomShape ~= room.shape or laid.roomWide ~= room.wide or laid.roomTall ~= room.tall
+		or laid.roomMost ~= room.most) then
 		laid.stale = true
 	end
 	if room.home then return room.home end
@@ -673,11 +797,11 @@ local function BossHome()
 	return Put(bossAt, "TOPRIGHT", "TOPRIGHT", right or HUD.BOSSES.x, right and down or HUD.BOSSES.y), fit
 end
 
--- The scale of a kind's box in `homes`, or nil to leave it: bossFit for the bosses where there is one, and otherwise
--- `fit`. The party has none.
+-- The scale of a kind's box in `homes`, or nil to leave it: bossFit for the bosses where there is one, the kind's entry in
+-- `fits` (from ShyDock's written places), and otherwise `fit`. The party has none.
 local function FitOf(homes, kind)
 	if kind == "party" then return nil end
-	return kind == "boss" and homes.bossFit or homes.fit
+	return kind == "boss" and homes.bossFit or homes.fits and homes.fits[kind] or homes.fit
 end
 
 -- What Homes returns, reused: RoleHomes' homes, or the ones on the housing.
@@ -689,6 +813,7 @@ function Homes()
 		local out = byRole
 		out.player, out.target, out.targettarget, out.focus = role.player, role.target, role.targettarget, role.focus
 		out.pet, out.party, out.fit, out.game, out.gameAt = role.pet, PartyHome(0, 0), role.fit, role.game, role.gameAt
+		out.fits = role.fits
 		out.boss, out.bossFit = BossHome()
 		out.written = role.written
 		return out
@@ -1182,8 +1307,21 @@ local function Reshape(wider, taller, phase, point)
 		kept.w, kept.h, kept.cell = width, height, L.UNITS.party.layout
 	end
 	Relay()
+	local placed = s.placed
+	if not placed then
+		-- Dragged larger than its room, so Relay made the cells smaller again. The place is saved as the player's, too, and
+		-- the party keeps this size.
+		local w, h = Within(L.Size("party"))
+		if w < width or h < height then
+			Flow(s, width, height)
+			s.hold()
+			HUD.Act.Remember(box)
+			placed = true
+			Relay()
+		end
+	end
 	-- A box you placed keeps the edges the handle didn't move. One at its home stays there.
-	if s.placed then s.hold(true) else HUD.Apply(box) end
+	if placed then s.hold(true) else HUD.Apply(box) end
 end
 
 -- Adds the cells' width and height to the party's panel in Edit Mode. They apply when you let go of the slider, because

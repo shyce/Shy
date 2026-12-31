@@ -56,6 +56,7 @@ local MAP_DROP = 4    -- gap between the strip and the map
 local MAP_X = -5      -- x offset of the map's center from the header's center (Minimap.xml)
 local MAP_MIN = 198   -- the default map size (Minimap.xml)
 local MAP_LEAST, MAP_MOST = 160, 480   -- resize limits, in MinimapContainer units
+local PLANNED_LEAST = 96   -- the least size a ShyDock layout can give the map (ns.T:SizeMap), in the same units
 local STRIP_GAP = 2   -- between buttons in the strip
 local STRIP_SEP = 5   -- on each side of the divider between the buttons and the clock
 local PAD = 2         -- horizontal padding of a 12 wide glyph in a strip button, and of the clock's text
@@ -580,12 +581,22 @@ local function BaseWidth(scale)
 	return math.max(MAP_MIN, (Shy.HUD.COLUMN - 2 * rim) / (scale * k))
 end
 
+-- The map's width when the player hasn't resized it, in the same units. `share` counts for the whole panel, so the panel
+-- has the same width with every look, however wide the look's rim is. In a layout from before Shy.Console.NewPlaces it
+-- counts for the map alone, as when the layout was picked, so the map keeps its size.
+local function HomeWidth(scale)
+	if not share then return BaseWidth(scale) end
+	if Shy.Console.NewPlaces() == false then return math.max(MAP_LEAST, BaseWidth(scale) * share) end
+	if ROUNDED.Game() then return math.max(PLANNED_LEAST, BaseWidth(scale) * share) end
+	local k = MinimapCluster:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	return math.max(PLANNED_LEAST, (Shy.HUD.COLUMN * share - 2 * rim) / (scale * k))
+end
+
 -- The width the map should have now, in the same units as BaseWidth.
 local function MapWidth(scale)
 	local own = sizing and sizing.now or OwnWidth()
-	if not own and not share then return BaseWidth(scale) end
-	own = own and own / scale or BaseWidth(scale) * share
-	return math.min(MAP_MOST, math.max(MAP_LEAST, own))
+	if not own then return math.min(MAP_MOST, HomeWidth(scale)) end
+	return math.min(MAP_MOST, math.max(MAP_LEAST, own / scale))
 end
 
 -- Original sizes, scales and frame levels by frame, restored by Unplace. Only the first value is saved.
@@ -1464,7 +1475,6 @@ local function Place(cluster)
 	header.ignoreInLayout = nil
 	header:Show()
 	local s = container:GetScale()
-	local mid = MAP_DROP + STRIP - StripMid()   -- from the map's top up to the strip's middle
 	placing = true
 	shut = Wanted()
 	rim = Rim()
@@ -1473,6 +1483,12 @@ local function Place(cluster)
 	MAP_RANGE.least[1], MAP_RANGE.least[2] = MAP_LEAST * s, MAP_LEAST * s
 	MAP_RANGE.most[1], MAP_RANGE.most[2] = MAP_MOST * s, MAP_MOST * s
 	sunk = Low(cluster)
+	-- Before StripMid, which depends on it. Below the map, the strip is a separate panel, UI.FOLDED tall also while the map shows.
+	if head then
+		head:Set(not shut)
+		head:SetAlone(sunk)
+	end
+	local mid = MAP_DROP + STRIP - StripMid()   -- from the map's top up to the strip's middle
 	ShowMap(not shut)
 	if ROUNDED.worn then
 		ROUNDED.side, ROUNDED.top, ROUNDED.foot = ns.Face.Hold(ROUNDED.worn, width * s, rim, sunk and rim + StripMid() or mid, sunk)
@@ -1549,7 +1565,6 @@ local function Place(cluster)
 		local seat = not first and ns.Face and ns.Face.Name() or nil
 		if ground then UI.RingDress(ground, seat ~= nil) end
 		if seat or head.seat then head:SetSeat(seat) else head:Place() end
-		head:Set(not shut)
 		head:SetUnder(sunk)
 		UI.FoldLine(house, not shut and not sunk)
 		-- Only the strip is clamped to the screen, because the map moves above it if there's no room below.
@@ -1705,7 +1720,7 @@ function Stand()
 	-- The default size, used by "Reset size".
 	if want and carried and Shy.HUD.Made then
 		local s = MinimapCluster.MinimapContainer:GetScale()
-		local base = BaseWidth(s) * (share or 1) * s
+		local base = HomeWidth(s) * s
 		Shy.HUD.Made(carried, base, base)
 	end
 end
@@ -1841,7 +1856,7 @@ function ns.T:ShutMap(shut)
 	ns.AfterCombat(STAND, Stand)
 end
 
--- Used by ShyDock. Sets the map's width as a fraction of its default (nil: 1). It has no effect once the player has
+-- Used by ShyDock. Sets the width of the map's panel as a fraction of Shy.HUD.COLUMN (nil: 1). It has no effect once the player has
 -- resized the map. Returns whether the value changed.
 function ns.T:SizeMap(k)
 	if k == 1 then k = nil end
@@ -1849,6 +1864,14 @@ function ns.T:SizeMap(k)
 	share = k
 	if placed then ns.AfterCombat(STAND, Stand) end
 	return true
+end
+
+-- The width of the map's panel in UIParent units if the player has resized the map, also while they drag. nil: not resized,
+-- or the default minimap is used, which has no panel.
+function ns.T:OwnMapWidth()
+	if not placed or ROUNDED.stays or not (sizing and sizing.now or OwnWidth()) then return nil end
+	local s = MinimapCluster.MinimapContainer:GetScale()
+	return (MapWidth(s) * s + 2 * rim) * MinimapCluster:GetEffectiveScale() / UIParent:GetEffectiveScale()
 end
 
 -- Returns the panel's left, bottom, right and top in UIParent units, then whether the strip is below the map. Returns nil

@@ -69,7 +69,7 @@ for _, subject in ipairs(S.SUBJECTS) do SUBJECT[subject.key] = subject end
 -- their nesting, and bytes per string. addons, paths (per addon), places, parts: how many of each are kept.
 -- layout: strings an Edit Mode layout's text is split into, because no string may be longer than `text`.
 S.LIMIT = { code = 24000, plain = 160000, items = 9000, depth = 6, text = 80, addons = 80, paths = 700, places = 240, parts = 80,
-	layout = 40 }
+	layout = 40, out = 12 }
 local LIMIT = S.LIMIT
 -- A code starts with "shyui1:". SLACK: units a piece may reach past the screen's edge and still keep its position.
 local PREFIX, FORMAT, SLACK = "shyui", 1, 2
@@ -688,6 +688,17 @@ function Places.Fit(raw, screen)
 	return out, home
 end
 
+-- Whether two lists of names have the same names, in any order.
+local function Same(a, b)
+	if #a ~= #b then return false end
+	for _, name in ipairs(a) do
+		local found = false
+		for _, other in ipairs(b) do found = found or other == name end
+		if not found then return false end
+	end
+	return true
+end
+
 -- How many pieces differ between two ShyCoreDB.hud tables, without windows.
 function Places.Moved(from, to)
 	local n, by = 0, Boxes()
@@ -867,6 +878,7 @@ end
 -- clean.dropped. Whether an addon has the settings named here is checked later, in S.Plan.
 --   v = FORMAT, by = version, c = class file name, s = { UI width, UI height, screen width, screen height in pixels },
 --   has = { [subject] = true }, look (Look.Of), places (Places.Read), shows (Shows.Of), console = { style, size, grow },
+--   out = the pieces taken out of ShyDock's cooldown manager (with places; missing when none are, and in older codes),
 --   layout = { name, moment, preset = index } or { name, moment, kind = "a" account or "c" character, text = strings },
 --   parts = { [addon] = on }, set = { [addon] = { [path] = value } }
 -- This is the format of every code ever made. Add fields, but never rename one or change its meaning.
@@ -951,6 +963,13 @@ local function Clean(raw)
 			else
 				Drop()
 			end
+		end
+	end
+
+	if clean.has.places and type(raw.out) == "table" then
+		clean.out = {}
+		for i = 1, min(#raw.out, LIMIT.out) do
+			if Word(raw.out[i], "^%l+$", 16) then clean.out[#clean.out + 1] = raw.out[i] else Drop() end
 		end
 	end
 
@@ -1145,7 +1164,7 @@ function S.Pack(picks)
 		if Wanted(picks, subject.key) or (subject.key == "settings" and picks and type(picks.settings) == "table") then pack.has[subject.key] = true end
 	end
 	if pack.has.look then pack.look = Look.Of(core.db) end
-	if pack.has.places then pack.places = Places.Read(Shy.HUD.Places()) end
+	if pack.has.places then pack.places, pack.out = Places.Read(Shy.HUD.Places()), Shy.Console.PiecesOut() end
 	if pack.has.settings and Shy.Visible and Wanted(picks, "settings", core.name) then pack.shows = Shows.Of(core.db) end
 	if not Shy.Console.Present() then pack.has.console = nil end
 	if pack.has.console then pack.console = Layout() end
@@ -1324,9 +1343,13 @@ function S.Plan(pack)
 		local W, H = Screen()
 		local places, home = Places.Fit(pack.places, pack.s)
 		local moved = Places.Moved(Shy.HUD.Places(), places)
+		-- Another profile (pack.profile) doesn't hold which pieces are out.
+		local out = not pack.profile and Shy.Console.Present() and (pack.out or {}) or nil
+		if out and Same(out, Shy.Console.PiecesOut() or {}) then out = nil end
+		if out and moved == 0 then moved = 1 end
 		by.places.n = moved
 		if moved > 0 then
-			todo.places = places
+			todo.places, todo.out = places, out
 			Say("places", moved == 1 and "1 thing moves" or ("%d things move"):format(moved))
 		end
 		if home > 0 then
@@ -1666,6 +1689,7 @@ end
 --   from, to  the profile before, and the new profile (a code) or the one the settings came from
 --   worn      the profile in use after the take
 --   look, kept, places, shows   the look, positions and rules before
+--   out       the pieces that were out of ShyDock's cooldown manager, or nil if the take didn't change that
 --   set       { [addon] = { [path] = the saved value before, or false, ["#" .. path] = true if there was none } }
 --   seen      { [addon] = { [path] = the value the settings entry showed before } }
 --   parts     { [addon] = whether it was on }
@@ -1751,7 +1775,13 @@ function S.Take(plan, picks, name, rest)
 		end
 	end
 	if looks then Look.Wear(todo.look) end
-	if places then Shy.HUD.PutPlaces(todo.places) end
+	if places then
+		if todo.out then
+			back.out = Shy.Console.PiecesOut() or {}
+			Shy.Console.TakeOut(todo.out)
+		end
+		Shy.HUD.PutPlaces(todo.places)
+	end
 	if shows then Shows.Put(todo.shows) end
 	if Picked(picks, "parts") then
 		for _, part in ipairs(todo.parts) do
@@ -1811,6 +1841,7 @@ function S.Back()
 	-- These go through their setters, so they show at once. The saved values follow below.
 	if back.look then Look.Wear((Look.Fit(back.look))) end
 	if back.kept then Look.Keep(core.db, back.kept) end
+	if back.out then Shy.Console.TakeOut(back.out) end
 	if back.places then Shy.HUD.PutPlaces(back.places) end
 	if back.shows then Shows.Put((Shows.Todo(back.shows))) end
 	if code then

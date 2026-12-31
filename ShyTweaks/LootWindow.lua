@@ -41,6 +41,12 @@ local function Wide(fs, text)
 	return (w and not issecretvalue(w)) and math.ceil(w) or 0
 end
 
+-- The width for a text on one line. The game rounds letters to pixels, so the same text is a few percent wider at
+-- other UI scales, and nothing is measured again when the scale changes.
+local function Roomy(w)
+	return math.ceil(w * 1.04) + 2
+end
+
 local function Width()
 	local w = UI.BodySize(box)
 	if issecretvalue(w) then return L.w end
@@ -128,6 +134,7 @@ local function MakeRow(parent)
 	row.worth:SetPoint("RIGHT", -4, 0)
 	row.worth:SetWidth(worthW)
 	row.worth:SetJustifyH("RIGHT")
+	row.worth:SetWordWrap(false)
 	row.said = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.said:SetPoint("RIGHT", row.worth, "LEFT", -10, 0)
 	row.said:SetJustifyH("RIGHT")
@@ -164,7 +171,7 @@ local function FillRow(row, data, width)
 	row.worth:SetAlpha(yours and 1 or 0.5)
 	row.said:SetText(dense == "full" and Said(data) or "")
 	-- The name gets what's left, never less than its first word. Who and the worth always show whole.
-	local said = dense == "full" and math.min(L.said, math.ceil(row.said:GetUnboundedStringWidth()) + 2) or 0
+	local said = dense == "full" and math.min(L.said, Roomy(row.said:GetUnboundedStringWidth())) or 0
 	row.said:SetShown(said > 0)
 	row.said:SetWidth(math.max(1, said))
 	local count = data.n > 1 and math.ceil(row.count:GetUnboundedStringWidth()) + 6 or 0
@@ -264,7 +271,7 @@ local function Least(stays, text, sum, short)
 	for _, stay in ipairs(stays) do
 		for _, data in ipairs(stay.rows) do
 			local worth = Loot.Worth(data)
-			worthW = math.max(worthW, worth and worth > 0 and Wide(R.worth, UI.Money(worth, true, 10)) or 0)
+			worthW = math.max(worthW, worth and worth > 0 and Roomy(Wide(R.worth, UI.Money(worth, true, 10))) or 0)
 		end
 	end
 	for _, stay in ipairs(stays) do

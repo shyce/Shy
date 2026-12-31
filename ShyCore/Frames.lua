@@ -36,7 +36,7 @@ F.GROUP = {
 	CooldownViewer = { of = "EditModeCooldownViewerSystemIndices", rest = "screen", BuffIcon = "trackers", BuffBar = "trackers" },
 	Minimap = "screen", ChatFrame = "screen", ObjectiveTracker = "screen", MicroMenu = "screen", Bags = "screen",
 	DamageMeter = "screen", MainActionBarEndCap = "screen", GamepadMainActionBar = "special",
-	CastBar = "cast", SwingTimer = "cast",
+	CastBar = "cast", SwingTimer = "swing",
 	EncounterBar = "special", ExtraAbilities = "special", VehicleLeaveButton = "special", TotemActionBar = "special",
 	TalkingHeadFrame = "alerts", EncounterEvents = "alerts", RaidWarning = "alerts", LossOfControl = "alerts",
 	LootFrame = "loot",
@@ -102,20 +102,27 @@ function F.Ghost(box)
 	return alpha ~= nil and alpha >= 0.05
 end
 
--- Returns the boxes showing as ghosts now.
+-- Returns the boxes showing as ghosts now. One whose visibility is secret isn't counted.
 function F.Ghosts()
 	local list = {}
 	HUD.Each(function(box)
-		if box.ghost == F.Ghost and HUD.Act.Showing(box) and not box.foreign:IsVisible() then list[#list + 1] = box end
+		if box.ghost == F.Ghost and HUD.Act.Showing(box) then
+			local shown = box.foreign:IsVisible()
+			if not issecretvalue(shown) and not shown then list[#list + 1] = box end
+		end
 	end)
 	return list
 end
 
--- Returns a name to show for a game frame: the game's Edit Mode name ("Cast Bar"), else one made from the system's
--- name in the enum.
+-- Returns a name to show for a game frame: the game's Edit Mode name, else one made from the system's name in the enum.
+-- English names are written like ours, with one capital: "Cast Bar" becomes "Cast bar". "HUD" stays.
+F.ENGLISH = { enUS = true, enGB = true }
 function F.Title(frame)
 	local ok, name = pcall(frame.GetSystemName, frame)
-	if ok and type(name) == "string" and name ~= "" then return name end
+	if ok and type(name) == "string" and name ~= "" then
+		if F.ENGLISH[GetLocale()] then name = name:gsub("(%A)(%u%l)", function(before, word) return before .. word:lower() end) end
+		return name
+	end
 	local system = frame.system ~= nil and NameOf(Enum.EditModeSystem, frame.system)
 	local group = system and F.GROUP[system]
 	local enum = type(group) == "table" and Enum[group.of]
@@ -132,7 +139,7 @@ local Title = F.Title
 --   scale        the player may scale it
 --   ghost=false  no ghost: the frame rate label has no size until it's shown
 F.OTHERS = {
-	{ name = "PetCastingBarFrame", title = "Pet cast bar", scale = true, group = "cast" },
+	{ name = "PetCastingBarFrame", title = "Pet cast bar", scale = true, group = "pet" },
 	{ name = "TicketStatusFrame", title = "Ticket status", scale = true, group = "alerts" },
 	{ name = "UIWidgetBelowMinimapContainerFrame", title = "Under the minimap", scale = false, group = "trackers" },
 	{ name = "FramerateFrame", title = "Frame rate", scale = true, group = "trackers", ghost = false },
@@ -430,6 +437,18 @@ function F.Legend()
 	-- Gamepad mode turned on or off.
 	Shy:On("SHY_PAD_SCREEN", function() HUD.Update(box) end)
 	return box
+end
+
+-- True while a cooldown viewer is visible with no icon or bar in it. The game shows the viewer all the time and hides its
+-- items while they aren't active.
+function F.Vacant(frame)
+	local pool = frame.itemFramePool
+	if not pool then return false end
+	for item in pool:EnumerateActive() do
+		local shown = item:IsShown()
+		if issecretvalue(shown) or shown then return false end
+	end
+	return true
 end
 
 local function Adopt(frame, id, title, editMode, scale, ghost, group)

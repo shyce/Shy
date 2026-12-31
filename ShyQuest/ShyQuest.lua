@@ -714,6 +714,7 @@ local chosen = { built = false, forgotten = false }
 --   built    the route for this flight is done
 --   ticker   the pulse's timer, nil while it's stopped
 --   run      the pulse's function
+--   pulse    the same, for whenever the guide isn't held
 --   carried  whether you were on a ride at the last build
 -- The pulse also stops while the addon is turned off:
 --   cleared  the last build finished with everything turned off, so nothing is left on screen
@@ -1107,6 +1108,92 @@ local function Pulse()
 end
 ns.Pulse = Pulse
 
+-- Held work and set routes
+--
+-- Shy.Work can hold the guide. The route then stays as it is, whatever happens. Events still note what changed, and the
+-- first build after the hold reads it all at once, so many level-ups in a hold cost one build.
+--   on     the guide is held
+--   stop   the stop of a route set with Shy.Work.SetRoute. It's the only one in R.stops while it's set
+--   stops, offered   R.stops and R.offered from before that
+--   was    ns.Pulse from before the hold
+local halt = { on = false }
+-- The pulse while the guide is held: only where you are, and the distances.
+function halt.Pulse()
+	local W, R = ns.World, ns.Route
+	idle.pulsed = debugprofilestop()
+	local known = W.Update()
+	if not halt.stop then
+		Tell(false, Remeasure(W, R))
+		return
+	end
+	halt.stop.yards = known and halt.stop.continent == W.continent and Shy.Work.RouteLeft(W.north, W.west) or nil
+	Tell(false, true)
+end
+halt.run = Shy.Clocked("pulse: the guide is held", halt.Pulse)
+function halt.Swap(on)
+	if on then
+		halt.was = halt.was or ns.Pulse
+		ns.Pulse = halt.Pulse
+	elseif halt.was then
+		ns.Pulse, halt.was = halt.was, nil
+	end
+	if not aloft.pulse then return end   -- not logged in yet
+	aloft.Rest()
+	aloft.run = on and halt.run or aloft.pulse
+	aloft.Wake()
+end
+function halt.Hold(on, fresh)
+	halt.on = on
+	halt.Swap(on)
+	if on then return end
+	now = false   -- a click during the hold doesn't need its build in one frame anymore
+	if fresh then
+		Drop()
+		ns.Refresh(true, "held work goes on")
+	end
+end
+function halt.Busy()
+	if job then return "the next route" end
+	-- In combat, on a flight and while the addon is off, builds wait for longer than anyone should.
+	if T.asleep or not aloft.ticker or InCombatLockdown() then return nil end
+	if stale or errandsStale or logPending or refitJob then return "a change to the route" end
+	if ns.Route.journeysOpen and not Shy.Way.Held() then return "a journey" end
+	return nil
+end
+function halt.Show(route)
+	local R = ns.Route
+	if not aloft.pulse then return end
+	local was = R.stops
+	if route then
+		if not halt.stop then halt.stops, halt.offered = R.stops, R.offered end
+		halt.stop = ns.StagedStop(route)
+		R.stops, R.offered = { halt.stop }, {}
+	elseif halt.stop then
+		R.stops, R.offered = halt.stops, halt.offered
+		halt.stop, halt.stops, halt.offered = nil, nil, nil
+	else
+		return
+	end
+	R.built = (R.built or 0) + 1
+	R.changes = { built = R.built, added = R.stops, removed = was, changed = {}, moved = true, same = false, whole = true }
+	Tell(true)
+	if halt.stop then halt.Pulse() end
+end
+-- Holds and routes from before login.
+function halt.Login()
+	if halt.on then halt.Swap(true) end
+	local route = Shy.Work and Shy.Work.Route()
+	if route then halt.Show(route) end
+end
+if Shy.Work then
+	Shy.Work.Kind("guide", { hold = halt.Hold, busy = halt.Busy, show = halt.Show, lead = function() return ns.StagedLead() end })
+	Shy.Work.Driver("guide", builder.driver, "the next route")
+	-- A set route is redrawn while the guide is held, so this counts as painting.
+	Shy.Work.Kind("paint", { busy = function() return telling and "the route's redraws" or nil end })
+	-- These only prepare for later, and they wait in combat.
+	Shy.Work.Frame("ahead", idler, function() return not InCombatLockdown() and "the guide's next stops" or nil end)
+end
+
 -- Login and events
 
 -- These read the quest log again.
@@ -1263,8 +1350,10 @@ function T:OnLogin()
 		Asked(event)
 		ns.Refresh(isLog[event], event)
 	end)
-	aloft.run = Shy.Clocked("pulse: each quarter second", Pulse)
+	aloft.pulse = Shy.Clocked("pulse: each quarter second", Pulse)
+	aloft.run = aloft.pulse
 	aloft.Wake()
+	halt.Login()
 	-- ShyWay and the game both report flights. Heard passes on only a takeoff or landing, once.
 	local up = ns.Flying()
 	local lastFlying, lastFlightTo, flightPending = up, false, false

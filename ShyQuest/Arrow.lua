@@ -5,6 +5,8 @@
 --   ns.Arrow.ToStop(stop)              -- follows a route stop until it's gone
 --   ns.Arrow.Clear()
 --   ns.Arrow.Target()                  -- current target or nil
+--   ns.Arrow.Astray()                  -- whether it points somewhere else than your current step
+--   ns.Arrow.Back()                    -- clears that target, so that it points at your step again
 --   ns.Arrow.Pieces()                  -- the box's parts: box, dial, title, sub
 --   ns.Arrow.Seat()                    -- the head's parts, or nil
 --   ns.Arrow.Sample(parent, widest)    -- a picture of the arrow, with :Set(on). `widest` limits the text's width
@@ -492,8 +494,16 @@ function A.Following()
 	return char.arrow == true or (Guided() and not char.arrowOff)
 end
 
+-- Fills the card again when A.Astray changes, because its header has the way back (ns.WayBack). On the next frame,
+-- because the arrow can change while the route is being built.
+local function TellCard(before)
+	if A.Astray() == before then return end
+	C_Timer.After(0, function() if ns.ApplyCard then ns.ApplyCard() end end)
+end
+
 function A.Clear()
 	if not target then return end
+	local before = A.Astray()
 	local was = target
 	if OurPin() then Shy.Waypoint.Clear() end
 	target = nil
@@ -501,6 +511,7 @@ function A.Clear()
 	if box then Shy.HUD.Update(box) end
 	A.Voice()
 	if A.Following() and not was.lead then ToLead() end
+	TellCard(before)
 end
 
 -- A target can belong to something on your route: `owner` names it ("errand:bank", "plan:3"), and `release` removes
@@ -540,6 +551,20 @@ end
 
 function A.Target()
 	return target
+end
+
+-- True while a target of yours has the arrow, unless it is the stop the route leads to anyway. False while the arrow
+-- doesn't follow your steps, because there is nothing to go back to then.
+function A.Astray()
+	if not target or target.lead or not A.Following() then return false end
+	local lead = R.stops[1]
+	return not (lead and target.key and ns.CardHover and ns.CardHover.Key(lead) == target.key)
+end
+
+function A.Back()
+	if not A.Astray() then return end
+	Dropped()
+	if ns.ApplyPins then ns.ApplyPins(true) end
 end
 
 function A.Pieces()
@@ -1344,6 +1369,7 @@ A.inked = C.hot   -- the color both are drawn in
 --   holding                         it has the arrow only for now, so keep the saved /way and its waypoint
 function A.Point(place)
 	if not (place and place.map and place.x and place.y) then return false end
+	local before = A.Astray()
 	-- Clear the last target's waypoint, but not if it's the same place. Clearing it would remove its stop (Plan.lua).
 	local same = target and target.map == place.map and math.abs(target.x - place.x) < 2 and math.abs(target.y - place.y) < 2
 	if OurPin() and not place.holding and not same then Shy.Waypoint.Clear() end
@@ -1367,6 +1393,7 @@ function A.Point(place)
 		target.pin = true
 	end
 	Show()
+	TellCard(before)
 	return true
 end
 

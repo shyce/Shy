@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffHits|r
 ## Notes: Damage and healing numbers beside the nameplate |cff888888/shy hits|r
 ## Author: Shyce Cream
-## Version: 6.3.0
-## X-Date: 2026-12-29
+## Version: 6.3.1
+## X-Date: 2026-12-31
 ## IconTexture: Interface\AddOns\ShyHits\Media\ShyHitsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -18,6 +18,7 @@ ShyHits.lua
 Burst.lua
 Stage.lua
 Where.lua
+Whose.lua
 Feed.lua
 Gains.lua
 Options.lua

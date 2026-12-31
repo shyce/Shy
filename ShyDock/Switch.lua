@@ -5,7 +5,8 @@
 -- layout there, so they are here, in ns.char.barsBy[layout key] (a copy from ShyBars' Snapshot). Arriving on a layout:
 --   you've been on it before   its positions and bar settings are put back
 --   new to you                 every piece gets its default position, and ShyBars takes the bars' places from the layout
--- Both are done once, at the switch. Nothing is changed at login.
+-- Back on the layout with our cooldown manager, the pieces you'd taken out of it are out again (L.PutOut).
+-- All of this is done once, at the switch. Nothing is changed at login.
 --
 -- Gamepad mode has separate bars, and Pad.lua chooses its layout, so nothing is placed here on the way in. On the way out
 -- the game switches to Modern, and Pad.lua brings your layout back half a second later. Our pieces stay where they are
@@ -96,6 +97,7 @@ Shy:On("SHY_LAYOUT_ARRIVE", function(key, _, fresh)
 		ours = mine
 	end
 	if fresh == nil then
+		L.PutOut()
 		local kept = type(ns.char.kept) == "table" and ns.char.kept[L.Key() or ""]
 		if type(kept) == "table" then L.Meta.Restore(kept.meta, { fold = true }) end
 	end

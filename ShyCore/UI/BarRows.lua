@@ -33,7 +33,8 @@ end
 
 -- Shows a name on one line without "...". A name that doesn't fit loses its last word instead, such as the surname. The
 -- text wraps, and a frame that clips its children shows only the first line. Nothing is measured, so the name can be
--- secret.
+-- secret. Only for left-aligned text: a first word wider than the frame would lose its first letters if it were aligned
+-- to the right.
 --   parent   the frame the name is on
 --   make     make(frame) returns the font string, created on `frame`
 -- Returns the font string and the clipping frame. The caller anchors that frame and makes it one line tall.

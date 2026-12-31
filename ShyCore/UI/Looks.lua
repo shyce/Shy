@@ -79,9 +79,9 @@ local LOOK = {
 	FILL_IN = 2,                       -- how far the fill is inset, so it ends under the edge
 	CALM = 6,                          -- sublevel of `calm`, the layer that makes a tooltip's text easier to read
 	HOLD = 2, SUNK = { 7, 0.34, 2, 0.3 },   -- the defaults for `holds` and `sunk` in UI.LookKind
-	-- How far the glow reaches outside, its nine-slice margin and its alpha. Pieces can be only a line's width apart, so a wide
-	-- glow or shadow would cover the next one.
-	HALO_REACH = 12, HALO_SLICE = 20, HALO_A = 0.5,
+	-- How far the glow reaches outside, its nine-slice margin and its alpha. The reach is in texels of the art, not in units: the
+	-- bright line is on the last texel before the piece's edge, so a smaller reach hides it under the piece.
+	HALO_REACH = 16, HALO_SLICE = 20, HALO_A = 0.5,
 	SHADE_SLICE = 28, SHADE_REACH = 14, SHADE_DROP = 2,   -- the shadow: nine-slice margin, reach, and how far it's moved down
 	SHADE_MID = 0.5,                   -- its alpha under the piece. The fill's alpha is worked out from this
 	LIGHT_H = 12, LIGHT_IN = 4,        -- the light along the top: height, and distance from both ends
@@ -183,7 +183,7 @@ do
 				return Blend(r, g, b, m[1], m[2], m[3], 0.3)
 			end,
 			parts = { edge = true, light = true, glaze = "window" },
-			bar = "glass", ground = "glass", slot = "hairline",
+			bar = "glass", ground = "glass", slot = "hairline", castArt = { file = "Pane" },
 			ring = Ring("Glass", { grey = true, key = true, light = true, glow = 0.5, fine = true }),
 			edgeRim = { lines = { { 1, 0, true } }, lights = true },
 			divider = { lines = { { 0, "metal", 0.45 } }, fade = 0.45 },
@@ -200,6 +200,7 @@ do
 			parts = { pane = true, light = true, frost = "screen", sky = "piece", sheen = "piece", foot = "piece", glaze = "window" },
 			calm = UI.GROUND.calm,   -- for the frost and the band of light
 			bar = "frosted", ground = "frost", slot = "etched", ring = Ring("Frosted", { key = true, fine = true }),
+			castArt = { file = "Ice" },
 			edgeRim = { lines = { { 1, 0, false, tone = { 1, 1, 1, 0.6 } }, { 1, 2, true } } },
 			divider = { lines = { { 0, "light", 0.24 }, { 1, "dark", 0.18 } } },
 		},
@@ -402,6 +403,8 @@ end
 --                          soft layer, then the tight one. false: none. Default: LOOK.SUNK
 --   flush, under           for a frame drawn on top of the content (shyLineOver). flush: where a map or picture starts, so
 --                          the frame hides its edge. under: how far a bar's fill goes under the frame (UI.LookBed). 4 sides
+--   hug                    how far in the mini border's solid part reaches, where a thin bar's content starts (UI.LookHug).
+--                          nil: 2 units of the border and a gap of 1. 4 sides
 --   thick                  how wide the border's solid line is, in units, if that's neither `flush` nor where the
 --                          background begins. Where a tab joins a housing, the lines run on by this much (Housings.lua, G.Solid)
 --   docks                  the kind of border for docked panels, a key of UI.LOOK_DOCKS
@@ -409,6 +412,10 @@ end
 -- Other pieces. bar, slot and ground can each be a function(x) that returns the key instead. x is the frame it's for, or
 -- nil. Pass x to UI.LookOption, so a sample of another preset uses that preset's look options.
 --   bar                    the fill of bars (a key in Skin.BARS)
+--   castArt                the material over a cast bar's fill (UI.CastArt): { file = the end of its texture's name, CastArt...,
+--                          alpha, color = true if the art has colors (else it gets the theme's light), dark = true to draw it
+--                          in black, hard = true for a cast bar whose fill ends in an ink line instead of a light }, or a
+--                          function() that returns that
 --   slot                   the style of icon slots (Shy.Slot) while that setting is on "auto"
 --   ground                 the background of an empty slot (a key of Shy.Slot.GROUNDS)
 --   slotRow                true: a gradient runs across the whole pet bar, stance bar and row of bag slots, where Blizzard
@@ -855,14 +862,15 @@ Kin.NONE_LIST = {}
 -- pixels, and a nine-slice is scaled so each of its texels is a whole number of pixels, or the other way around when it's
 -- smaller (UI.Crisp). It's remembered in h.outs and placed again when the scale changes. Outside this file it's UI.LookLay.
 --   lazy   for parts that only some looks show: it's not anchored until it's shown and the housing has a size
-function Kin.Lay(h, region, out, drop, lazy)
+--   texels   `out` is in texels of the region's art (UI.Texels), so the same texel is at the edge at every scale
+function Kin.Lay(h, region, out, drop, lazy, texels)
 	h.outs = h.outs or {}
 	local o = h.outs[region]
 	if not o then
 		o = {}
 		h.outs[region] = o
 	end
-	o[1], o[2], o.lazy = out or 0, drop or 0, lazy
+	o[1], o[2], o.lazy, o.texels = out or 0, drop or 0, lazy, texels
 	if lazy and not h.fitted then
 		o.stale = true
 	else
@@ -895,6 +903,7 @@ function Kin.LayOne(h, region, o)
 		region:SetScale(k)
 	end
 	local out, drop = o[1], o[2]
+	if o.texels and per then out = UI.Texels(out, per) end
 	-- Between joined pieces, the background reaches into the gap (UI.LookJoin).
 	local j = h.joinOut and Kin.OfFace(h, region, o) and h.joinOut or Kin.NO_JOIN
 	local l, t, r, b = Kin.Reach(inset[1] - out, j[1]), Kin.Reach(inset[2] - out, j[2]), Kin.Reach(inset[3] - out, j[3]), Kin.Reach(inset[4] - out, j[4])
@@ -1567,7 +1576,7 @@ do
 		Slice(t, LOOK.HALO_SLICE)
 		if Enum and Enum.UITextureSliceMode then t:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched) end
 		t:SetBlendMode("ADD")
-		Out(h, t, LOOK.HALO_REACH)
+		Kin.Lay(h, t, LOOK.HALO_REACH, nil, true, true)
 		Theme.Tint(t, UI.LookAccent(h), 1)
 		t:SetAlpha(LOOK.HALO_A)
 		Art(t, LOOK.HALO, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE", LOOK.HALO_SLICE)
@@ -1918,8 +1927,8 @@ function UI.LookFit(h, again)
 	if halo and halo:IsShown() then
 		local k = h.crisp or 1
 		local reach = 2 * LOOK.HALO_REACH
-		local mx = min(LOOK.HALO_SLICE, max(1, floor(((w + reach) / k - 1) / 2)))
-		local my = min(LOOK.HALO_SLICE, max(1, floor(((tall + reach) / k - 1) / 2)))
+		local mx = min(LOOK.HALO_SLICE, max(1, floor((w / k + reach - 1) / 2)))
+		local my = min(LOOK.HALO_SLICE, max(1, floor((tall / k + reach - 1) / 2)))
 		if again or h.haloSliceX ~= mx or h.haloSliceY ~= my then
 			h.haloSliceX, h.haloSliceY = mx, my
 			halo:SetTextureSliceMargins(mx, my, mx, my)

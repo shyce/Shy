@@ -26,7 +26,7 @@ local ADDON, ns = ...
 local T = ns.T
 local Console, Parts = ns.Console, ns.Parts
 local C = Console
-local floor, max, min = math.floor, math.max, math.min
+local ceil, floor, max, min = math.ceil, math.floor, math.max, math.min
 
 local PL = { was = {} }
 ns.Places = PL
@@ -35,7 +35,7 @@ local LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 -- Each point's share of the width and height, by its digit.
 local POINTS = { { 0, 0 }, { 0.5, 0 }, { 1, 0 }, { 0, 0.5 }, { 0.5, 0.5 }, { 1, 0.5 }, { 0, 1 }, { 0.5, 1 }, { 1, 1 } }
 local CLASS = { { "s", 0 }, { "m", 900 }, { "t", 1080 }, { "h", 1200 } }
-local NARROW = 1.7   -- width by height
+local NARROW = C.NARROW
 local HAIR = 1       -- a screen this close under a class's height is in it (UI scales aren't exact)
 local BAR_KEYS = { "main", "bar2", "bar3" }
 local SIDE_KEYS = { "right", "left" }
@@ -132,6 +132,23 @@ end
 
 -- The key a character's copy of a set is saved under.
 local function Key(style, size, code) return style .. ":" .. size .. ":" .. code:sub(1, 1) end
+-- The classes an earlier version can have saved the copy under, in the order PL.Code tries them, by the class a screen
+-- gets now. That version had no set for this class (or no narrow one) and used the next one.
+local EARLIER = { S = { "s", "M", "m" }, s = { "M", "m" }, M = { "m" }, T = { "t" }, H = { "h" } }
+-- The copy in `list` (key -> packed text) for a layout, size and set, or nil. A copy under one of the EARLIER classes
+-- counts until the layout is picked again, so a class added in an update moves nothing. Copies with hold=1 don't count:
+-- they were saved for another screen.
+local function Saved(list, style, size, code)
+	if type(list) ~= "table" then return nil end
+	local copy = list[Key(style, size, code)]
+	if copy then return copy end
+	-- hold is in the first record, "a" (bars).
+	for _, class in ipairs(EARLIER[code:sub(1, 1)] or {}) do
+		copy = list[Key(style, size, class)]
+		if copy and not copy:find("^a[^;]*,hold=1") then return copy end
+	end
+	return nil
+end
 
 -- Saves the places for a layout the player just picked. own: the copies from PL.Own for a player's version of it, used
 -- instead of the shipped set where they have this screen's class. fit: the same layout on another screen, so a copy the
@@ -142,8 +159,14 @@ function PL.Take(style, size, width, height, own, fit)
 	if not (code and ns.char) then return end
 	if type(ns.char.places) ~= "table" then ns.char.places = {} end
 	local key = Key(style, size, code)
-	if fit and ns.char.places[key] then return end
-	ns.char.places[key] = type(own) == "table" and own[key] or PL.Pack(Shipped(style, code, {}))
+	if fit and Saved(ns.char.places, style, size, code) then return end
+	local copy = Saved(own, style, size, code)
+	if not copy then
+		local set = Shipped(style, code, {})
+		if set.bars then set.bars.hold = 1 end
+		copy = PL.Pack(set)
+	end
+	ns.char.places[key] = copy
 	PL.Forget()
 end
 -- The character's copies for a layout in one size, for every screen class it has one for. nil if there are none.
@@ -172,6 +195,7 @@ local held = { MOST = 6 }
 function PL.Forget()
 	for i = #held, 1, -1 do held[i] = nil end
 	PL.gen = (PL.gen or 0) + 1
+	PL.holding = nil
 end
 if Shy.Memory then Shy.Memory.Cache("ShyDock: written places", PL.Forget, function() return #held end) end
 
@@ -204,9 +228,11 @@ function PL.Set(style, size, width, height, fresh)
 	end
 	local code = PL.Code(style, size, width, height)
 	if not code then return nil end
-	local own = not fresh and ns.char and type(ns.char.places) == "table" and ns.char.places[Key(style, size, code)]
+	local own = not fresh and ns.char and Saved(ns.char.places, style, size, code)
 	local set = own and Read(own, {}) or Shipped(style, code, {})
 	Laid(set, width, height)
+	-- After Laid, which reads every field as a piece.
+	set.holds = not own or set.bars ~= nil and set.bars.hold == 1
 	PL.made = (PL.made or 0) + 1
 	set.width, set.height, set.serial = width, height, PL.made
 	table.insert(held, 1, { style, size, width, height, fresh, set, kept })
@@ -214,12 +240,40 @@ function PL.Set(style, size, width, height, fresh)
 	return set
 end
 
+-- Whether a piece docked to a bar stays in its place while that bar is off. False for a copy saved by a version that moved
+-- it to the next bar: that one stays as the player knows it until a layout is picked. The copy's "bars" record has hold=1
+-- if it's true. Read for every docked piece, so the answer is kept until the places change.
+function PL.Holds()
+	if PL.old then return false end
+	if PL.holding == nil then
+		local L = ns.Layout
+		local set = PL.Set(L.Style(), L.Size(), UIParent:GetWidth(), UIParent:GetHeight())
+		PL.holding = set ~= nil and set.holds
+	end
+	return PL.holding
+end
+
 -- The set for the measurements `now` (Layout.lua). nil while the old rules are used: see the top of this file.
--- now.shipped: a picture of a layout to pick, so the character's copy isn't used.
+-- now.shipped: a picture of a layout, so the character's copy isn't used. now.toPick: of one
+-- whose pick ends the old rules (Designs.Fresh). It has the written places before that too, except inside PL.As.
 function PL.For(now)
-	if PL.old or not now or now.alone then return nil end
+	if not now or now.alone or PL.old and not (now.toPick and not PL.asked) then return nil end
 	local style = C.STYLES[now.style] and now.style or C.STYLE
-	return PL.Set(style, now.size, now.screen, now.height, now.shipped)
+	local set = PL.Set(style, now.size, now.screen, now.height, now.shipped)
+	-- The screen can have changed since PL.Holds was called last.
+	if set and not now.shipped then PL.holding = set.holds end
+	return set
+end
+
+-- Where the minimap is written, as a value of Console.ROLE's `map`: "low", "mid", "west", or false for the top right.
+-- nil while the layout has no written places. now: style, size, screen and height are read.
+local CORNERS = { [2] = "mid", [7] = "west", [9] = false }
+function PL.MapAt(now)
+	local set = now and now.screen and now.height and PL.For(now)
+	if not set then return nil end
+	local at = CORNERS[set.map.point]
+	if at == nil then return "low" end
+	return at
 end
 
 ---------------------------------------------------------------------------
@@ -242,7 +296,7 @@ local function Sides(g, set, now)
 	g.rack = rack
 	if flags.rows then
 		rack.kind, rack.flat, rack.columns, rack.rows = "row", true, C.BUTTONS, 1
-		rack.percent, rack.lines, rack.icons = C.ICON, 1, C.BUTTONS
+		rack.percent, rack.lines, rack.icons = first.icon or g.icon, 1, C.BUTTONS
 		rack.width, rack.bottom, rack.foot, rack.top = h.right - h.left, g.floor + C.RIM, h.bottom, h.top
 		rack.slots[1], rack.slots[-1] = { set.right[1], set.right[2] }, { set.left[3], set.left[2] }
 		return
@@ -252,6 +306,14 @@ local function Sides(g, set, now)
 	rack.columns, rack.rows, rack.lines = first.cols, first.rows, first.lines
 	rack.icons, rack.percent = first.cols * first.rows, first.icon
 	rack.bottom, rack.block = first[2], first[4] - first[2]
+	if set.left.cols ~= first.cols then
+		rack.shapes = {}
+		for side, e in pairs({ [1] = first, [-1] = set.left }) do
+			rack.shapes[side] = { flat = e.flat == 1, columns = e.cols, rows = e.rows, lines = e.lines, icons = e.cols * e.rows,
+				percent = e.icon }
+		end
+	end
+	if flags.decks == 2 then rack.lone = { [1] = true } end
 	rack.joined = flags.joined == 1 and on[1] and on[-1] or false
 	rack.slots[1], rack.slots[-1] = { set.right[1], set.right[2] }, { set.left[3], set.left[2] }
 	if flags.joined == 1 then
@@ -274,7 +336,7 @@ local function Sides(g, set, now)
 	end
 	local e = set.rackright or set.rackleft
 	-- "stand": the racks aren't beside the bars, so these are the housing's.
-	if flags.side == "stand" or flags.by then rack.foot, rack.top = h.bottom, h.top else rack.foot, rack.top = e[2], e[4] end
+	if flags.side == "stand" or flags.by or flags.decks == 2 then rack.foot, rack.top = h.bottom, h.top else rack.foot, rack.top = e[2], e[4] end
 end
 
 -- The plan `g` (described above C.Build in Console.lua) from the written places.
@@ -282,7 +344,9 @@ function PL.Build(now, set)
 	local style = C.STYLES[now.style] and now.style or C.STYLE
 	local role, flags = C.ROLE[style], set.bars
 	local g = { style = style, role = role, set = set, plates = role and 0 or now.plates or 0 }
-	g.scale = C.ICON / 100
+	-- The rows' icon size in percent. A set can have smaller buttons than the usual C.ICON.
+	g.icon = set.main.icon or C.ICON
+	g.scale = g.icon / 100
 	g.button, g.gap = C.BUTTON * g.scale, C.SPACING * g.scale
 	g.width = set.main[3] - set.main[1]
 	g.between, g.pitch, g.lane = g.gap, g.button + g.gap, g.button + g.gap
@@ -291,17 +355,22 @@ function PL.Build(now, set)
 
 	-- The rows. A bar that's off keeps its row, and the housing goes round the ones that are on.
 	local on = { main = true, bar2 = now.bar2 and true or false, bar3 = now.bar3 and true or false }
-	-- g.apart: bar 3 when it isn't a row above or under the main bar. It has a housing to itself.
+	-- g.aparts: bar 2 and bar 3 by row key, when they aren't rows above or under the main bar. Each has a housing to
+	-- itself.
 	--   bar, on          its row key, and whether it's on
 	--   x, y             its bottom middle, from the bottom middle of the screen
 	--   columns, lines   how its buttons stand
 	--   rect             its housing
-	local third = set.bar3
-	if third.cols then
-		on.bar3 = nil
-		g.apart = { bar = "bar3", on = now.bar3 and true or false, x = (third[1] + third[3]) / 2, y = third[2],
-			columns = third.cols, lines = third.rows, rect = { C.Wrap(third[1], third[2], third[3], third[4]) } }
+	g.aparts = {}
+	for _, bar in ipairs({ "bar2", "bar3" }) do
+		local e = set[bar]
+		if e.cols then
+			g.aparts[bar] = { bar = bar, on = on[bar], x = (e[1] + e[3]) / 2, y = e[2], columns = e.cols, lines = e.rows,
+				rect = { C.Wrap(e[1], e[2], e[3], e[4]) } }
+			on[bar] = nil
+		end
 	end
+	g.columns = set.main.cols   -- the main bar's, when it isn't one row
 	g.sideRows = flags.rows == 1 or nil
 	if g.sideRows then on.right, on.left = now.rackRight and true or false, now.rackLeft and true or false end
 	g.rows, g.order, g.stacked = {}, {}, {}
@@ -328,9 +397,13 @@ function PL.Build(now, set)
 	g.capsOff = flags.caps ~= 1 or nil
 	g.cap = (now.gryphons and flags.caps == 1) and max(0, C.GryphonReach() - C.PAD) or 0
 
-	g.petRow = set.pet[2]
+	g.petRow, g.petBar = set.pet[2], C.PetRow(set.pet.icon)
 	g.pet = { left = set.pet[1] - C.PAD, bottom = set.pet[2] - C.RIM, right = set.pet[3] + C.PAD, top = set.pet[4] + C.LIP }
 	g.xp = set.xp[2]
+	g.crown = set.xp[2] > set.main[2] or nil   -- the experience bar is on top of the main bar
+	-- 1: the left side bar is on bar 2, and the right one on bar 3. 2: the main bar is on bar 3 at the right of the
+	-- minimap, and bar 2 on the left side bar at the left of it. The right side bar is alone at the screen's left edge.
+	g.decks = flags.decks
 	g.span = { left = set.xp[1], right = set.xp[3] }
 
 	local chat, meter, second = set.chat, now.meter and set.meter or nil, set.second
@@ -382,7 +455,7 @@ local function Role(set)
 	local out = set.role
 	if out then return out end
 	out = { written = true, threat = set.threat, rows = set.threat.rows, strip = set.strip, stripGrow = "right", bars = set.tracked,
-		barsGrow = set.tracked.grow, barsRows = nil, pet = set.petunit, group = set.raid, partyAt = set.party,
+		barsGrow = set.tracked.grow, barsRows = nil, pet = set.petunit, group = set.raid, game = set.gameraid, partyAt = set.party,
 		partyColumn = set.partycolumn, party = set.party.shape, partyLow = set.party.shape == "row" or nil,
 		raid = set.raid.rows == 1 and "SeparateGroupsHorizontal" or "SeparateGroupsVertical" }
 	for _, key in ipairs(UNIT_KEYS) do out[key] = set[key] end
@@ -390,6 +463,12 @@ local function Role(set)
 	return out
 end
 PL.Role = Role
+
+-- The size of one of the game's raid frames in the room written for forty of them, and how many are in a row.
+local FORTY = 40
+function PL.GameCell(room)
+	return room.w / room.cols, room.h / ceil(FORTY / room.cols), room.cols
+end
 
 -- Where the unit frames, group and threat meter go, for every layout. nil while the old rules are used.
 function PL.Around(now)
@@ -441,7 +520,9 @@ Route(Parts, "ClassicParty", 2, function(set, _, _, _, upright)
 	return { r[1], r[2], r[3], r[4], shape = upright and "column" or r.shape }
 end)
 Route(Parts, "ClassicBars", 2, function(set) return set.tracked end)
-Route(Parts, "ColumnClear", 2, function(set) return set.guide[2] end)
+-- Whether the set has the menu under the quests. Copies saved by older versions have it above them.
+function PL.MenuBelow(set) return set.menu[4] <= set.guide[2] + C.HAIR end
+Route(Parts, "ColumnClear", 2, function(set) return min(set.guide[2], set.menu[2]) end)
 Route(Parts, "StackFloor", 2, function(set) return set.poisons[2] end)
 Route(Parts, "CornerTop", 2, function(set, _, now) return set.farm[4] - now.height end)
 Route(Parts, "Loot", 2, function(set, _, _, _, _, rolls, loot)
@@ -470,16 +551,25 @@ end
 -- One set for all of them, with only the pieces the game doesn't place. The rest have their places from Edit Mode.
 PL.GAME = "modern"
 
--- Starts using that set. Called when you switch to such a layout, and never at login: a character who was on one before
--- keeps the old rules (Meter.lua, and docking beside the map) until the next switch.
+-- Starts using that set. Called when you switch to such a layout, and at a new character's first login (PL.StartGame). A
+-- character who was on one before keeps the old rules (Meter.lua, and docking beside the map) until the next switch.
 -- fit: the character's copy stays if there is one.
 function PL.TakeGame(fit)
 	if not ns.char or ns.Layout.Pad() then return end
+	if not fit then ns.char.newPlaces = true end
 	ns.char.gameSet = true
 	PL.Take(PL.GAME, nil, UIParent:GetWidth(), UIParent:GetHeight(), nil, fit)
 end
 
--- The set for the layout in use. nil on our layouts, in gamepad mode, and before the first switch.
+-- Called at the login of a character without saved settings of this addon. If setup was finished without the addon, its
+-- screen is already arranged, so it stays on the old rules like the others. In gamepad mode the switch back to the
+-- keyboard's layout calls PL.TakeGame.
+function PL.StartGame()
+	if Shy.Setup and Shy.Setup.Done and Shy.Setup.Done() then return end
+	PL.TakeGame(true)
+end
+
+-- The set for the layout in use. nil on our layouts, in gamepad mode, and while the old rules are used.
 function PL.Game()
 	local L = ns.Layout
 	if not (ns.char and ns.char.gameSet and T.db.arrange) or ns.Left() or L.IsActive() or L.Pad() then return nil end

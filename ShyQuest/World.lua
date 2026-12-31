@@ -208,6 +208,7 @@ laterFrame:SetScript("OnUpdate", Shy.Clocked("world: ways a build had no time fo
 	-- Otherwise Settled does this once the searches are done.
 	if not waiting and ns.RefreshErrands then ns.RefreshErrands() end
 end))
+if Shy.Work then Shy.Work.Frame("guide", laterFrame, "ways for the next route") end
 if Shy.Memory then
 	Shy.Memory.Cache("Quest world: ways asked after a build", function()
 		wipe(warm)

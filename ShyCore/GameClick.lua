@@ -21,6 +21,7 @@
 --        opts.hidden    function(widget): true for no cover now (stay only)
 --        opts.open      only open, never close: no cover while the window is up. True looks the window up in WINDOWS
 --                       by `what`. Or give a window, its name, or function(widget) that returns true while it's up.
+--        opts.before    function(widget): runs just before a left click presses the game's button (not with stay)
 --
 -- The widget's mouse scripts still run. Its OnClick is called with (widget, button, false, pressed), where
 -- `pressed` means the cover pressed the game's button. If a left click comes without it (in combat, or the button
@@ -138,7 +139,10 @@ end
 
 -- Its strata is above the windows. In a window's strata, even at a higher level, the button under it still took
 -- the click (seen in game). The cover gets every mouse button; widgets only expect these two.
-local over = UI.SecureOver("ShyGameClick", { strata = "FULLSCREEN_DIALOG", level = 200, hover = Of, click = function(widget, button, cover)
+local over = UI.SecureOver("ShyGameClick", { strata = "FULLSCREEN_DIALOG", level = 200, hover = Of, before = function(widget, button, cover)
+	local fn = widget and widget.shyGameClickBefore
+	if fn and button == "LeftButton" and cover:GetAttribute("type1") ~= nil then fn(widget) end
+end, click = function(widget, button, cover)
 	if button == "LeftButton" or button == "RightButton" then Heard(widget, button, cover) end
 end })
 
@@ -282,7 +286,7 @@ end)
 
 function GC.Dress(widget, what, opts)
 	opts = opts or {}
-	widget.shyGameClick, widget.shyGameClickOpen = what, opts.open
+	widget.shyGameClick, widget.shyGameClickOpen, widget.shyGameClickBefore = what, opts.open, opts.before
 	if opts.stay then return Stay(widget, opts) end
 	if not dressed[widget] then
 		dressed[widget] = true

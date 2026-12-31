@@ -7,9 +7,10 @@
 -- the bank) and no longer needed (`over`). The game only says "quest item". The rest comes from other addons' tests,
 -- asked only about this character's items. T:Needed answers "now" or "later" (any other true value counts as "now"),
 -- plus an optional number for how soon, used by the sort by type. T:Leftover says yes for a leftover quest item.
---   Marks.Register({ id, channel, after, title, desc, default, with, test, make, show })
+--   Marks.Register({ id, channel, after, title, desc, default, with, test, make, show, dim })
 --       title, desc: its switch in the settings. with: another mark's id, whose switch it follows instead
 --       make(tile) creates custom art once per slot; show(mark, kind) shows it, or hides it when kind is nil
+--       dim(mark, alpha) sets the opacity of the custom art. It is below 1 on a slot that doesn't match the search
 --   Marks.For(item)        channel -> { id, kind, def } for the enabled marks that apply
 
 local ADDON, ns = ...

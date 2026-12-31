@@ -35,6 +35,7 @@ local function BuildReload()
 	local f = CreateFrame("Frame", "ShyReloadPrompt", UIParent)
 	f:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
 	f:SetFrameStrata("DIALOG")
+	f:SetToplevel(true)   -- Raise does nothing without it
 	f:EnableMouse(true)   -- so clicks don't fall through to the world
 	f:Hide()
 	UI.Head(f, { size = "window", brand = "" })
@@ -112,6 +113,7 @@ local function ShowReload()
 	f.lead:SetText(n == 1 and reload.reasons[1] or (back and K.BACK_MANY or K.MANY))
 	UI.BodyFit(f, K.W, f.top + f.lead:GetStringHeight() + K.GAP + K.BAND)
 	f:Show()
+	f:Raise()   -- the window that asked for the reload has the same strata and may cover the buttons
 end
 
 function Shy.ReloadSaid()

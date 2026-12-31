@@ -451,6 +451,7 @@ function C.Start()
 	box = HUD.Create({
 		id = ID, title = "Cure buttons",
 		group = "party",
+		strata = "LOW",   -- under every window, like the game's aura frames
 		width = 5 * SIZE + 4 * GAP, height = SIZE,
 		point = { "CENTER", "CENTER", -300, 60 },
 		secure = true, inCombat = true,

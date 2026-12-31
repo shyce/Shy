@@ -43,6 +43,7 @@ end
 --   UI.LookReach    where the visible art ends (`reach`), if the border includes some empty space
 --   UI.LookEmpty    where the frame starts (`empty`), if there is empty space around it
 --   UI.LookFlush    the border or inside, on whole pixels, plus a gap
+--   UI.LookHug      where the content of a thin bar goes, a cast bar for example (`hug`)
 --   UI.LookBed      where a bar's fill or a row of cells goes
 --   UI.LookHold     where a map or a picture goes
 -- A look can set each of those values to a number for all sides, a table { left, top, right, bottom }, or a function(housing)
@@ -136,6 +137,22 @@ function UI.LookFlush(x, per, gap, inside, most)
 	local g = gap and gap > 0 and UI.Pixels(gap, per, 1) or 0
 	local Pixels = UI.Pixels
 	return (Pixels(l, per) + g) / per, (Pixels(t, per) + g) / per, (Pixels(r, per) + g) / per, (Pixels(b, per) + g) / per
+end
+
+-- For a bar too low for the look's full border: the frame goes right round its content. Without a `hug` in the look that is
+-- at most HUG_EDGE units of the border and a gap of HUG_GAP, the same as round a unit frame's bars.
+local HUG_EDGE, HUG_GAP = 2, 1
+function UI.LookHug(x, per)
+	local name, h = LookOf(x)
+	local kind = name and KINDS[name]
+	local n = kind and kind.hug
+	if type(n) == "function" then n = n(h) end
+	if n == nil then return UI.LookFlush(x, per, HUG_GAP, true, HUG_EDGE) end
+	local l, t, r, b = Sides(n)
+	per = per or UI.LookPer(h)
+	if not per then return l, t, r, b end
+	local Pixels = UI.Pixels
+	return Pixels(l, per) / per, Pixels(t, per) / per, Pixels(r, per) / per, Pixels(b, per) / per
 end
 
 -- UI.LookInside on whole pixels, less the look's `under`: how far a fill may reach under a frame that's drawn on top of the
@@ -1192,6 +1209,9 @@ end
 -- padding and UI.HeadDrop, so x is counted inward from where the header's content starts on that side (UI.PieceLeft,
 -- UI.PieceRight). Negative is outward. UI.PiecePoint returns the anchor as a table for kit:Place, and Kin.PieceAt as five
 -- values.
+-- A header that is all of its box (UI.PieceFlat) has no accent line, and the look's frame takes as much at the bottom as at the
+-- top. So its content is in the middle of the box, UI.FOLDED tall, without UI.HeadDrop. A look's title bar (UI.HeadBand) has its
+-- content in the middle already.
 function Kin.PieceAt(point, house, side, x)
 	side = side or "LEFT"
 	x = x or 0
@@ -1201,6 +1221,7 @@ function Kin.PieceAt(point, house, side, x)
 		x = -(UI.PieceRight(house) + x)
 	end
 	local p, to, rel, ax, y = Kin.HeadAt(point, house, side, x)
+	if UI.PieceFlat and UI.PieceFlat(house) and not UI.HeadBand(house) then return p, to, rel, ax, y + UI.HEAD_MID - UI.FOLDED / 2 end
 	return p, to, rel, ax, y - UI.HeadDrop(house)
 end
 function UI.PiecePoint(point, house, side, x)

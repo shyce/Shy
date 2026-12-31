@@ -280,6 +280,9 @@ local function Handler(message)
 	local ok, new = pcall(Catch, message, level)
 	busy = false
 	if not previous then return end
+	-- An error's text is secret if it was built from a secret value. Blizzard's handler tests the text at its end, which fails in
+	-- tainted code. That error would end the function that has called geterrorhandler()(err).
+	if issecretvalue(message) then message = SECRET end
 	-- Also called directly from here: Blizzard's handler counts stack levels too.
 	if bag.popup or (not ok) or (new and not C_CVar.GetCVarBool("scriptErrors")) then
 		previous(message)

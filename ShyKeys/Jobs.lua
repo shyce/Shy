@@ -104,6 +104,7 @@ local HOT = {
 	sides = { STRAFELEFT = true, STRAFERIGHT = true, TURNLEFT = true, TURNRIGHT = true },
 	never = 9,               -- "[stance:9]" is never true. Used for a stance you don't have.
 	feeds = 15,              -- food up to this many levels below your pet still feeds it well
+	mine = 20,               -- how much of the food you eat is never given to your pet
 	stories = {}, told = 0, tells = 4,   -- Keys.Story's cache, how many are in it, and the most
 	-- Basic bindings you use without looking. If the new hotkeys take one, it's listed first and in gold.
 	musts = { TOGGLEAUTORUN = true, STARTAUTORUN = true, JUMP = true, TOGGLERUN = true, MOVEANDSTEER = true,
@@ -219,6 +220,9 @@ local function Bags()
 		end
 	end
 	local enough = (tonumber(UnitLevel("pet")) or 0) - HOT.feeds
+	-- pets: the food ShyQuest keeps for your pet, by item. nil without ShyQuest.
+	local quest = eats and Shy.addons.Quest
+	local pets, edible = quest and quest.PetFood and quest:PetFood() or nil, {}
 	for bag = BACKPACK_CONTAINER, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local item = C_Container.GetContainerItemID(bag, slot)
@@ -227,8 +231,7 @@ local function Bags()
 				need = need or 0
 				if need <= level then
 					-- The lowest food that still feeds it well, so you keep the good food. Without any, the highest.
-					local value = need >= enough and -need or need - 1000
-					if not rank.petfood or value > rank.petfood then best.petfood, rank.petfood = item, value end
+					edible[item] = need >= enough and -need or need - 1000
 				end
 			end
 			local kind = item and Kind(item)
@@ -240,6 +243,14 @@ local function Bags()
 					if not rank[kind] or value > rank[kind] then best[kind], rank[kind] = item, value end
 				end
 			end
+		end
+	end
+	-- Your pet never gets your own food. Without ShyQuest, that is the food your food key eats, up to a stack.
+	for item, value in pairs(edible) do
+		local its
+		if pets then its = (pets[item] or 0) > 0 else its = item ~= best.food or C_Item.GetItemCount(item) > HOT.mine end
+		if its and (not rank.petfood or value > rank.petfood or (value == rank.petfood and item < best.petfood)) then
+			best.petfood, rank.petfood = item, value
 		end
 	end
 	return best
@@ -893,6 +904,7 @@ local function Made(addon) return Mine(addon, "keysMade") end
 --   slots      [slot] = { kind, id } or false if it was empty. A macro's id is its name.
 --              A third value, true, means it was removed because a key does the same thing.
 --              "copy" means it was removed because another copy of it is on a free button (homes).
+--              A fourth value is the button the player moved it to after the setup. It goes back there first.
 --   homes      [slot] = the slot the player's button there was moved from
 --   keys       [key] = the binding command given to a key that did nothing
 --   placed     [name] = { slot, ... } where the job was put
@@ -903,17 +915,19 @@ local function Made(addon) return Mine(addon, "keysMade") end
 --   account    [name] = true if its macro is an account macro, because the character had no room
 --   theirs     { account = { [name] = true }, character = { ... } }: the player's macros from before the first
 --              setup. They're never deleted.
---   pad        for the gamepad: { placed, pinned, spots, at = { [name] = spot }, layout = its HOT.padLayout version }
+--   pad        for the gamepad: { placed, pinned, spots, at = { [name] = spot }, stays, layout = its HOT.padLayout version }
 --   surfaces   { keys = true, pad = true }: which are set up. Older saves don't have it, which means the keyboard.
+--   stays      [spell name or kind of item] = true if the player's buttons with it stay, though a job the player moved
+--              does the same (Pass in Apply.lua). nil in an older save, until the first update.
 --   layout     the LAYOUT version. ranked: see Moved in Layout.lua.
 local function Before(addon)
 	local before = Mine(addon, "keysBefore")
-	if before.placed == nil then before.ranked = true end
+	if before.placed == nil then before.ranked, before.stays = true, {} end
 	before.slots, before.keys = before.slots or {}, before.keys or {}
 	before.placed, before.pinned = before.placed or {}, before.pinned or {}
 	before.account = before.account or {}
 	before.last, before.homes, before.sorts = before.last or {}, before.homes or {}, before.sorts or {}
-	local pad = before.pad or {}
+	local pad = before.pad or { stays = {} }
 	pad.placed, pad.pinned, pad.spots, pad.at = pad.placed or {}, pad.pinned or {}, pad.spots or {}, pad.at or {}
 	before.pad = pad
 	return before

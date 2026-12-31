@@ -3,9 +3,11 @@
 -- HUD.lua decides when it opens (right click, double click, the piece's Settings button) and calls HUD.OnOpen, OnShut
 -- and OnSelect here. It hides during a drag and comes back after. From top to bottom, each only where it applies:
 --   the piece's name and a close button
---   its position and size as numbers, and a Size slider if it scales
+--   for a part of a group (HUD.SetPart): Separate, the way to the group's panel, and Put all back
+--   its position and size as numbers, and a Size slider if it scales. Not for a joined part
 --   the piece it's stuck to, how far along that side, and Let go
 --   Match size, Center, and Reset for the place or the size
+--   for a group, its parts: a click on a name opens that part's panel, the arrows change the order, the switch shows it
 --   Settings, Background & borders, When it shows
 --   Reset, Menu, More settings
 --
@@ -44,16 +46,22 @@ local floor, abs, max = math.floor, math.abs, math.max
 --   FIELD, NUM   width of a number box, for the stuck row and for position and size
 --   HALF         half the space between two boxes on a row
 --   IN           a dropdown's text inset
+--   EDGE, MIDDLE names of the position boxes: by the edge a number is measured from, or by the direction if it is measured
+--                from the middle of the screen
 --   ROOM         space kept free above and below the panel
 --   SECT         a heading: the space above it, its height, its line's alpha
+--   PART         a row of the Parts list: the width of an arrow, its glyph, and the gap between the controls
 local P = { WIDE = 300, PAD = 12, TOP = 10, STEP = 2, ROW = 26, OVER = 18, GAP = 8, LEAST = 110, MOST = 170, NOTE = 12, BUTTON = 22,
 	IN = 9, ROOM = 16, FADE = UI.MOTION.quick,
 	BACK = 14, BACK_GAP = 4, FIELD = 46, NUM = 38, HALF = 6, KNOB = 38, CHECK = 20, SECT = { over = 6, tall = 22, rule = 0.7 },
 	SETTINGS = "Settings", APPEARANCE = "Background & borders", SHOWS = "When it shows", SHOWN = "Show", ON_SAVE = "You'll see this when you press Done.",
 	PRESET = "The game's presets can't be changed. Make a layout of your own first.",
 	SIZES = "Sized by ", NEW = "New layout", MORE = "More settings", RESET = "Reset", MENU = "Menu",
+	PARTS = "Parts", PART = { arrow = 20, glyph = 7, gap = 4 }, APART = "Separate", ALL_BACK = "Put all back", TO_GROUP = "All parts",
+	WAITS = "These show when you press Done.", ON_PAD = "Use a mouse and keyboard to change the rest.",
 	MATCH = "Match size", LET_GO = "Let go", SIZE = "Size", CENTER = "Center", BACK_TO = "Reset", NONE = {},
-	EDGE = { LEFT = "From left", RIGHT = "From right", TOP = "From top", BOTTOM = "From bottom", CENTER = "From middle" } }
+	EDGE = { LEFT = "From left", RIGHT = "From right", TOP = "From top", BOTTOM = "From bottom" },
+	MIDDLE = { x = "Across", y = "Up and down" } }
 local Panel = { P = P }
 HUD.Panel = Panel
 
@@ -72,6 +80,11 @@ end
 -- Whether the game's Edit Mode handles this piece.
 local function Game(box)
 	return box.foreign ~= nil and box.foreign.system ~= nil and Theirs() ~= nil
+end
+
+-- Whether a part's game settings are left out. In gamepad mode, saving one would need a reload (HUD.SaveLayouts).
+local function OnPad(box)
+	return Game(box) and HUD.PartOf(box) ~= nil and HUD.PadHolds()
 end
 
 ---------------------------------------------------------------------------
@@ -153,10 +166,30 @@ local function MarkedFor(id)
 	return marks.by[id]
 end
 
+-- Returns the settings for a box, like MarkedFor. A game frame's id is "game.<frame name>" until an addon adopts the frame
+-- under another id. Settings marked for the first id are added after those for the current one, each only once. When it
+-- shows (slots 1 and 2) is read from the current id alone.
+local function MarksOf(box)
+	local list = MarkedFor(box.id)
+	local name = box.foreign and box.foreign:GetName()
+	local first = name and "game." .. name
+	local more = first and first ~= box.id and MarkedFor(first)
+	if not more then return list end
+	local all, listed = {}, {}
+	for _, at in ipairs(list or P.NONE) do
+		all[#all + 1] = at
+		listed[at.m] = true
+	end
+	for _, at in ipairs(more) do
+		if not at.slot and not listed[at.m] then all[#all + 1] = at end
+	end
+	return all
+end
+
 -- Returns our rows for a piece, and the first addon that has one. The rows about when it shows come last (row.shows).
 local function OursRows(box)
 	local rows, shows, teller = {}, {}, nil
-	for _, at in ipairs(MarkedFor(box.id) or P.NONE) do
+	for _, at in ipairs(MarksOf(box) or P.NONE) do
 		local m = at.m
 		if Settings.Shown(m) then
 			if at.slot == 1 then
@@ -199,7 +232,7 @@ Panel.Door = Door
 function Panel.Rows(box)
 	if not box then return {} end
 	local rows = {}
-	if Game(box) then
+	if Game(box) and not OnPad(box) then
 		rows = Theirs().Rows(box)
 		local fixed = Theirs().Fixed()
 		-- When we size a piece, the game's size setting does nothing, so its row says so instead.
@@ -614,7 +647,7 @@ function Panel.Numbers()
 	if not (panel and panel:IsShown() and piece) then return end
 	local across, _, up = Stands(piece)
 	for _, f in ipairs(fields) do
-		f.label:SetText(f.way == "x" and P.EDGE[across or "CENTER"] or f.way == "y" and P.EDGE[up or "CENTER"] or f.way == "w" and "Width" or "Height")
+		f.label:SetText(f.way == "x" and (P.EDGE[across] or P.MIDDLE.x) or f.way == "y" and (P.EDGE[up] or P.MIDDLE.y) or f.way == "w" and "Width" or "Height")
 		f.input:Refresh()
 	end
 	if panel.match then panel.match:Refresh() end
@@ -635,10 +668,11 @@ end
 function Panel.Reset(box, what)
 	if not box or Refused(box) then return end
 	if what ~= "size" then
-		local theirs = Theirs()
-		if Game(box) and not Panel.Decides(box) and not theirs.Fixed() then
+		local theirs, decides = Theirs(), Panel.Decides(box)
+		if Game(box) and not decides and not theirs.Fixed() then
 			theirs.ResetPlace(box)
-		elseif not (box.editMode and box.generic) then
+		elseif decides or not (box.editMode and box.generic) then
+			-- A game frame that Shy places, such as the bag bar in ShyDock's menu, goes back there.
 			Act.ResetPosition(box)
 			-- Docks it again if the layout does.
 			local docks = HUD.Docks
@@ -781,6 +815,8 @@ local function Build()
 	panel.match = match
 	Panel.match = match.ways
 
+	Panel.BuildParts(wide)
+
 	panel.on = group:SwitchRow(panel, "On",
 		function() return piece ~= nil and piece.switch ~= nil and piece.switch.get() == true end,
 		function(on)
@@ -831,6 +867,128 @@ local function Build()
 	panel.foot = foot
 end
 
+---------------------------------------------------------------------------
+-- A group and its parts
+---------------------------------------------------------------------------
+
+-- Whether any part of a group is out.
+local function AnyOut(home)
+	for _, part in ipairs(home.partSet.list()) do
+		if select(2, HUD.PartOf(part)) then return true end
+	end
+	return false
+end
+
+-- Takes a part out or puts it back, as one undo step.
+function Panel.Separate(box, on)
+	local home, out = HUD.PartOf(box)
+	if not home or out == on or Refused(box) then return end
+	if on then home.partSet.take(box) else home.partSet.back(box) end
+	if HUD.Undo then HUD.Undo.Note(box, on and "separated" or "put back") end
+	Panel.Refresh()
+end
+
+-- Puts every part of a group back.
+function Panel.AllBack(home)
+	if not AnyOut(home) or Refused(home) then return end
+	if HUD.Undo then
+		HUD.Undo.Note(home, "put back the parts of")
+		for _, part in ipairs(home.partSet.list()) do HUD.Undo.Note(part) end
+	end
+	home.partSet.all()
+	Panel.Refresh()
+end
+
+-- The rows of the Parts list. They are used again for any group: row.box is the part shown now.
+local partRows = {}
+Panel.partRows = partRows
+local function PartRow(i, wide)
+	local row = partRows[i]
+	if row then return row end
+	local size = P.PART
+	row = CreateFrame("Frame", nil, panel)
+	row:SetSize(wide, P.ROW)
+	row.switch = UI.Switch(row, "Show", function() return row.box ~= nil and row.box.switch ~= nil and row.box.switch.get() == true end,
+		function(on)
+			local box = row.box
+			if not (box and box.switch) then return end
+			box.switch.set(on)
+			HUD.Switched(box)
+			if HUD.Undo then HUD.Undo.Note(box) end
+		end)
+	row.switch:SetPoint("RIGHT")
+	row.arrows = {}
+	for n, step in ipairs({ 1, -1 }) do
+		local b = UI.GlyphButton(row, Shy.Skin.GLYPH.chevron, size.arrow, function()
+			local box = row.box
+			local home = box and HUD.PartOf(box)
+			if not (home and home.partSet.move and home.partSet.move(box, step)) then return end
+			if HUD.Undo then
+				HUD.Undo.Note(box, "moved")
+				HUD.Undo.Note(home)
+			end
+			Panel.Refresh()
+		end, { glyph = size.glyph, tip = { step == 1 and "Move down" or "Move up" } })
+		UI.Usable(b)
+		b.glyph:SetRotation(step == 1 and -math.pi / 2 or math.pi / 2)
+		b:SetPoint("RIGHT", row.switch, "LEFT", -(P.GAP + (n - 1) * (size.arrow + size.gap)), 0)
+		b.step = step
+		row.arrows[n] = b
+	end
+	-- In the arrows' place for a part that is out: the order means nothing for it.
+	row.out = UI.Text(row, P.APART, UI.TYPE.note, false, C.dim)
+	row.out:SetPoint("RIGHT", row.switch, "LEFT", -P.GAP, 0)
+	row.name = CreateFrame("Button", nil, row)
+	row.name:SetPoint("TOPLEFT")
+	row.name:SetPoint("BOTTOMLEFT")
+	row.name:SetPoint("RIGHT", row.arrows[2], "LEFT", -P.GAP, 0)
+	row.name.text = UI.Text(row.name, "", UI.TYPE.body, false, C.text)
+	row.name.text:SetPoint("LEFT")
+	row.name.text:SetWordWrap(false)
+	row.name:SetScript("OnClick", function() if row.box then Panel.Open(row.box) end end)
+	row.name:SetScript("OnEnter", function(self) UI.Ink(self.text, C.hot) end)
+	row.name:SetScript("OnLeave", function(self) UI.Ink(self.text, C.text) end)
+	partRows[i] = row
+	return row
+end
+
+-- Shows a part in a row.
+local function ShowPart(row, home, box)
+	row.box = box
+	local _, out = HUD.PartOf(box)
+	row.name.text:SetText(box.title or "")
+	row.switch:SetShown(box.switch ~= nil)
+	row.switch:Refresh()
+	row.out:SetShown(out == true)
+	for _, b in ipairs(row.arrows) do
+		b:SetShown(not out and home.partSet.move ~= nil)
+		if b:IsShown() then b:SetUsable(home.partSet.move(box, b.step, true) == true) end
+	end
+end
+
+-- Makes the rows for a part's panel: Separate, and the buttons to its group and to put all back.
+function Panel.BuildParts(wide)
+	panel.apart = group:SwitchRow(panel, P.APART,
+		function() return piece ~= nil and select(2, HUD.PartOf(piece)) == true end,
+		function(on) if piece then Panel.Separate(piece, on) end end,
+		{ desc = "You can move and size it by itself.", width = wide, height = P.CHECK, size = UI.TYPE.body,
+			enabled = function() return piece ~= nil and Refused(piece) == nil end })
+	local row = CreateFrame("Frame", nil, panel)
+	row:SetSize(wide, P.BUTTON)
+	local half = (wide - P.GAP) / 2
+	row.group = Button(row, "group", P.TO_GROUP, half, function()
+		local home = piece and HUD.PartOf(piece)
+		if home then Panel.Open(home) end
+	end)
+	row.group:SetPoint("LEFT")
+	row.all = Button(row, "all", P.ALL_BACK, half, function()
+		local home = piece and (HUD.PartOf(piece) or rawget(piece, "partSet") and piece)
+		if home then Panel.AllBack(home) end
+	end)
+	row.all:SetPoint("RIGHT")
+	panel.home = row
+end
+
 local function Heading(words)
 	local head = panel.heads[words]
 	if not head then
@@ -864,6 +1022,7 @@ local function Lay(box, parent, put, width, before)
 	for i, spec in ipairs(rows) do
 		if spec.game then last = i end
 	end
+	if OnPad(box) then put(Note(parent, P.ON_PAD, width)) end
 	if fixed and last > 0 then
 		put(Note(parent, P.PRESET, width, C.alert))
 		if Shy.Layouts and HUD.Bar and HUD.Bar.OwnLayout then
@@ -899,7 +1058,13 @@ local function Lay(box, parent, put, width, before)
 			if before then before("shows") end
 		end
 		put(row, Look(row, width, column))
-		if i == last and not fixed and theirs.Unsaved(box) > 0 then put(Note(parent, P.ON_SAVE, width)) end
+		if i == last and not fixed then
+			if HUD.PartOf(box) then
+				put(Note(parent, P.WAITS, width))
+			elseif theirs.Unsaved(box) > 0 then
+				put(Note(parent, P.ON_SAVE, width))
+			end
+		end
 	end
 end
 Panel.Lay = Lay
@@ -1053,9 +1218,22 @@ local function Fill()
 	for _, widget in ipairs(panel.extras) do widget:Hide() end
 	wipe(panel.extras)
 
+	-- A joined part has no place or size of the player's, so those rows are left out.
+	local home, out = HUD.PartOf(box)
+	local joined = home ~= nil and not out
+	panel.apart:SetShown(home ~= nil)
+	panel.home:SetShown(home ~= nil)
+	if home then
+		Put(panel.apart, P.CHECK)
+		panel.home.group:Show()
+		panel.home.all:SetWidth((wide - P.GAP) / 2)
+		panel.home.all:SetUsable(AnyOut(home) and Refused(home) == nil)
+		Put(panel.home, P.BUTTON, P.TOP)
+	end
+
 	-- A piece that places itself (placeFn) has no position to type. One that only scales has the slider instead of a
 	-- width and height.
-	local placed = Stands(box) ~= nil and not box.placeFn
+	local placed = not joined and Stands(box) ~= nil and not box.placeFn
 	local how = placed and HUD.SizeHow ~= nil and HUD.SizeHow(box) or nil
 	local sized = how ~= nil
 	local typed = sized and how ~= "scale"
@@ -1064,11 +1242,12 @@ local function Fill()
 	if placed then Put(panel.pairs[1], P.ROW) end
 	if typed then Put(panel.pairs[2], P.ROW) end
 	-- ownSize: the piece's addon has size settings for it.
-	local scales = Act.Scalable(box) and not box.ownSize
+	local scales = not joined and Act.Scalable(box) and not box.ownSize
 	panel.size:SetShown(scales)
 	if scales then Put(panel.size, P.KNOB) end
 
-	local where, along = Panel.Stuck(box)
+	local where, along
+	if not joined then where, along = Panel.Stuck(box) end
 	Panel.stuck:SetShown(where ~= nil)
 	if where then
 		Panel.stuck.along = along
@@ -1082,7 +1261,24 @@ local function Fill()
 	if matches then Put(panel.match, Shared(panel.match, panel.match.ways, panel.match.ways:GetWidth(), wide)) end
 	panel.center:SetShown(placed)
 	if placed then Put(panel.center, Shared(panel.center, panel.center.ways, panel.center.ways:GetWidth(), wide)) end
-	Put(panel.back, Shared(panel.back, panel.back.ways, panel.back.ways:GetWidth(), wide))
+	panel.back:SetShown(not joined)
+	if not joined then Put(panel.back, Shared(panel.back, panel.back.ways, panel.back.ways:GetWidth(), wide)) end
+
+	-- The parts of a group, and the button that puts them all back.
+	local parts = rawget(box, "partSet")
+	for _, row in ipairs(partRows) do row:Hide() end
+	if parts then
+		Before(P.PARTS)
+		for i, part in ipairs(parts.list()) do
+			local row = PartRow(i, wide)
+			ShowPart(row, box, part)
+			Put(row, P.ROW)
+		end
+		panel.home.group:Hide()
+		panel.home.all:SetWidth(wide)
+		panel.home.all:SetUsable(AnyOut(box) and Refused(box) == nil)
+		Put(panel.home, P.BUTTON)
+	end
 
 	-- Settings, starting with the switches for this piece and for the pieces that belong to it.
 	Before(P.SETTINGS)
@@ -1137,7 +1333,10 @@ local function Fill()
 	local menu, door = box.menu ~= nil, Door(box) ~= nil
 	panel.more:SetShown(menu)
 	panel.door:SetShown(door)
+	panel.reset:SetShown(not joined)
 	panel.reset:SetUsable(Refused(box) == nil)
+	panel.more:ClearAllPoints()
+	if joined then panel.more:SetPoint("LEFT") else panel.more:SetPoint("LEFT", panel.reset, "RIGHT", P.GAP, 0) end
 	y = -max(deepest, -y) - P.SECT.over
 	panel.foot:ClearAllPoints()
 	panel.foot:SetPoint("TOPLEFT", body, "TOPLEFT", P.PAD, y)
@@ -1257,6 +1456,7 @@ local function Soon()
 		Panel.Refresh()
 	end)
 end
+Shy:On("SHY_HUD_PART", Soon)
 Shy:On("SHY_HUD_THEIRS", Soon)
 Shy:On("SHY_SETTING", Soon)
 Shy:On("SHY_HUD_PENDING", Soon)

@@ -611,13 +611,14 @@ function Methods:Filter(test)
 	for i = 1, self.count do
 		local tile = self.tiles[i]
 		local item = Tile.Item(tile)
-		local miss = test ~= nil and item ~= nil and not test(item)
+		-- An empty slot never matches, so it dims too.
+		local miss = test ~= nil and not (item ~= nil and test(item))
 		local bag = Tile.At(tile)
 		local mine = focus ~= nil and bag == focus
 		Tile.Dim(tile, miss or (focus ~= nil and not mine))
 		Tile.Steel(tile, mine and self.focusColor or kinds[bag])
 		Tile.Well(tile, Deep(kinds[bag]))
-		if test and item and not miss then hits = hits + 1 end
+		if test and not miss then hits = hits + 1 end
 	end
 	self.hits = hits
 end

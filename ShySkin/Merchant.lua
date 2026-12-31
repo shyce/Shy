@@ -1355,7 +1355,7 @@ local function Wants()
 			if g.id == want.id and not swapped[want.key] then
 				g.stock = true
 				list[#list + 1] = { key = want.key, good = g, stock = true, why = want.title, missing = want.missing,
-					have = want.have, need = want.need, held = C_Item.GetItemCount(g.id),
+					have = want.have, need = want.need, whose = want.whose, held = C_Item.GetItemCount(g.id),
 					name = g.info.name, texture = g.info.texture, link = g.link }
 				break
 			end
@@ -1364,17 +1364,21 @@ local function Wants()
 	return list
 end
 
--- The orders to show. A filled one stays as "Bought", so a second click on it can't buy the next one. Past L.orders,
--- filled ones are dropped first.
+-- The orders to show. A filled one stays as "Bought", so a second click on it can't buy the next one. A restock that
+-- is over without a purchase of its item is dropped. Past L.orders, filled ones are dropped first.
 local function ReadOrders()
 	local now, by = Wants(), {}
 	for _, order in ipairs(now) do by[order.key] = order end
 	local list, kept = visit.orders or {}, {}
 	visit.orders = list
-	for i, shown in ipairs(list) do
+	for i = #list, 1, -1 do
+		local shown = list[i]
 		local order = by[shown.key]
 		if order then
 			list[i], kept[order.key] = order, true
+		elseif shown.missing > 0 and shown.stock and shown.held and shown.good
+			and C_Item.GetItemCount(shown.good.id) <= shown.held then
+			table.remove(list, i)
 		elseif shown.missing > 0 then
 			-- A restock drops off the list before it's full, so show what you really have.
 			local have = shown.need
@@ -1502,7 +1506,8 @@ local function FillCard(card, order, width)
 	local room, n = Offer(card, order, width - 2 * L.cardPad - L.cardSlot - 10)
 	room = math.max(40, room)
 	-- The reason, then "3 of 20", or the total you'll carry when the card has a count.
-	local why = (missing > 0 and order.why) and (order.why .. UI.Wrap(C.dim, DOT)) or ""
+	local why = missing > 0 and order.why or order.whose
+	why = why and (why .. UI.Wrap(C.dim, DOT)) or ""
 	card.count:SetText(why .. UI.Wrap(missing > 0 and C.dim or C.good, n and WORDS.orderCarry:format(order.have + n)
 		or WORDS.of:format(order.have, order.need)))
 	UI.Ink(card.count, missing > 0 and tone or C.good)

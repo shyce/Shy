@@ -63,7 +63,8 @@
 --                                              returns the bounds of other frames to stand behind as well, or nil }
 --   Shy.Housings.Groups.Soon(quiet)           lays the groups out next frame. quiet: a piece only moved or changed
 --                                              size, so only fire the event if a housing changed.
---   Shy.Housings.Groups.Lay()                 lays them out now, or after combat
+--   Shy.Housings.Groups.Lay()                 lays them out now. In combat only if no housing is placed yet, and again
+--                                              after combat
 --   Shy.Housings.Groups.Of(box) -> h          the housing behind the piece's group, or nil
 --   h.root, h.members                         the group's root and all its pieces, the root included
 --
@@ -566,7 +567,7 @@ end
 -- byRoot   root id -> housing, kept once made
 -- of       piece -> the housing behind its group
 -- cache    a table while Lay runs, else false (HostOf, G.Def)
--- due      Lay runs next frame. late: it waits for combat to end.
+-- due      Lay runs next frame. late: the full pass waits for combat to end.
 -- DEPTH    the longest chain of docks to follow
 -- LEAST    smaller changes of an offset are ignored
 -- EMPTY    a piece this small has nothing in it and doesn't count
@@ -818,7 +819,8 @@ end
 
 -- Returns the root of a piece's group: the top of its chain of docks, stopping at a piece being dragged or one that's
 -- Separated. If the top isn't a bar (your target frame), it's the highest bar instead, so bars there have a housing.
--- Hidden hosts are passed through, so a group doesn't split when a piece in the middle hides.
+-- Hidden hosts are passed through, so a group doesn't split when a piece in the middle hides. The exception is an action
+-- bar that's off in a layout with fixed places (HUD.Keeping): its row stays empty, and no housing is drawn around it.
 function Root(box)
 	local HUD = Shy.HUD
 	local up, top, n, bar = box, box, 0, nil
@@ -830,6 +832,7 @@ function Root(box)
 		if HUD.IsDragging(up) then break end
 		local host = Above(up)
 		if not host or host == box or G.tab[up] or (not G.next[up] and Separated(up)) then break end
+		if not host.housed and HUD.Keeping and HUD.Keeping(up) and IsBar(host) then break end
 		up, n = host, n + 1
 	end
 	if bar and not IsBar(top) then return bar end
@@ -985,9 +988,11 @@ local function Fade(h)
 	end
 end
 
--- Runs Fade when a piece's alpha changes, or when a game frame (the pet bar) shows or hides, which can be in combat.
+-- Runs Fade when a piece's alpha changes or it shows, or when a game frame (the pet bar) shows or hides, which can be in
+-- combat. A protected piece can't be hooked in combat, so that waits for the next pass.
 local function Hook(box)
 	if G.hooked[box] then return end
+	if InCombatLockdown() and (box.foreign or box):IsProtected() then return end
 	G.hooked[box] = true
 	local function Follow()
 		local h = G.of[box]
@@ -1005,6 +1010,8 @@ local function Hook(box)
 		end
 	else
 		hooksecurefunc(box, "SetAlpha", Follow)
+		-- Fade doesn't count a hidden piece, so an alpha set while it was hidden counts from here on.
+		box:HookScript("OnShow", Follow)
 	end
 end
 
@@ -1030,14 +1037,33 @@ function G.Ready(h)
 	if not G.cache then G.Soon() end
 end
 
+-- Places a housing in combat that isn't placed yet. The one anchor comes last, in case the client counts the frame as
+-- protected from then on. h.hung has no offsets, so the first Hang after combat sets both anchors.
+function G.HangInCombat(h)
+	local at, f = h.at, h.frame
+	if h.hung or f:IsProtected() then return end
+	local y1, y2 = at[2], at[4]
+	if h.tabOf then
+		if h.tabOn == "BOTTOM" then y2 = y2 + G.TUCK else y1 = y1 - G.TUCK end
+	end
+	h.hung = { to = at.to }
+	f:ClearAllPoints()
+	f:SetSize(at[3] - at[1], y2 - y1)
+	f:Show()
+	f:SetPoint("BOTTOMLEFT", at.to, "BOTTOMLEFT", at[1], y1)
+	if UI.Meet then UI.Meet.Soon() end
+	G.Ready(h)
+end
+
 -- Anchors the housing to its root by the offsets in h.at, slid in by h.side and h.k. Runs every frame of a drawer's
 -- slide, so it only sets what changed.
 local function Hang(h)
 	local at, f = h.at, h.frame
 	if not (at and at.to) then return end
 	local k = h.k or 1
-	-- Anchored to a protected piece it's protected too, so in combat it can only fade instead of slide (h.faded).
-	if InCombatLockdown() and at.to:IsProtected() then
+	-- Its root is protected, so in combat it only fades instead of sliding (h.faded).
+	if InCombatLockdown() and (at.to:IsProtected() or f:IsProtected()) then
+		G.HangInCombat(h)
 		h.faded = k < 1 or nil
 		f:SetAlpha((h.alpha or 1) * k)
 		return
@@ -1084,8 +1110,8 @@ local function Hang(h)
 end
 G.Hang = Hang
 
--- Returns the left, bottom, width and height of a piece's visible part (HUD.Face). Cached for one layout pass
--- (G.lays counts them).
+-- Returns the left, bottom, width and height of a piece's visible part (HUD.Face). Cached until G.lays changes: at each
+-- layout pass, and within a pass after docked pieces were moved.
 G.faces = setmetatable({}, { __mode = "k" })
 local function FaceRect(box)
 	local kept = G.faces[box]
@@ -1264,7 +1290,10 @@ function G.Open(h)
 	local tab = h.opening
 	if not tab then return end
 	local main = h.tabOf
-	local on = main ~= nil and h.frame:IsShown() and (h.alpha or 0) > (UI.Meet and UI.Meet.SEEN or 0)
+	-- Fade can call this before the main housing has a rect: a tab may be placed first. The layout pass calls it again for
+	-- every housing once all of them are placed.
+	local on = main ~= nil and main.rect ~= nil and h.rect ~= nil and h.frame:IsShown()
+		and (h.alpha or 0) > (UI.Meet and UI.Meet.SEEN or 0)
 	local edge, behind = tab.edge, tab.behind
 	if on then
 		-- The border: from the inside of the tab's left border to the inside of its right one, so the main one's border runs
@@ -1413,6 +1442,8 @@ local function Measure(h, root, members, def, flyouts)
 	Dress(h)
 	local per = Shy.Per(UIParent)
 	local pl, pt, pr, pb = Housings.Pads(h.frame.shyLook)
+	-- Left and right rounded as in Facing, so a bar docked at the side has the same free space on both sides.
+	pl, pr = Px(pl, per), Px(pr, per)
 	local ol, ob = Px(l - pl, per), Px(b - pb, per)
 	local or_, ot = Px(r + pr, per), Px(t + pt, per)
 	if def.shape then ol, ob, or_, ot = def.shape(root, ol, ob, or_, ot) end
@@ -1647,15 +1678,24 @@ function G.Reseat(box)
 	return true
 end
 
--- Finds the groups and lays out every housing. After combat if there's combat now.
+-- Whether any housing is placed.
+function G.Placed()
+	for _, h in pairs(G.byRoot) do
+		if h.at and h.at.to then return true end
+	end
+	return false
+end
+
+-- Finds the groups and lays out every housing. In combat nothing that is placed can be moved, so the pass waits. If no
+-- housing is placed (a login in combat), it runs anyway and places them, but moves no piece and fires no event. The full
+-- pass still follows after combat.
 local function Lay()
 	G.due = false
 	if not G.want then return end
-	if InCombatLockdown() then
-		G.late = true
-		return
-	end
-	G.late = false
+	local fight = InCombatLockdown()
+	G.late = fight
+	-- Only `loud` requests, so a screen without housings isn't searched on every move of a piece.
+	if fight and (not G.loud or G.Placed()) then return end
 	G.lays = (G.lays or 0) + 1
 	-- loud: fire the event even if nothing changed (see Soon). G.said is nil before the first time.
 	local loud = G.loud
@@ -1688,8 +1728,15 @@ local function Lay()
 	end
 	G.Near()
 	HUD.Each(S.Each)
-	-- Before anything is measured, so that a new look's distances and housings show in the same frame.
-	for _, box in ipairs(docked) do G.Reseat(box) end
+	-- Before the housings are measured, so that a new look's distances and housings show in the same frame.
+	if not fight then
+		local moved = false
+		for _, box in ipairs(docked) do
+			if G.Reseat(box) then moved = true end
+		end
+		-- G.Near has cached rects from before the move (FaceRect). A new count makes them invalid.
+		if moved then G.lays = G.lays + 1 end
+	end
 	local flyouts = wipe(S.flyouts)
 	for _, root in ipairs(order) do
 		local host = HostOf(root)
@@ -1723,7 +1770,9 @@ local function Lay()
 				G.byRoot[root.id] = h
 			end
 			h.root = root
-			if Measure(h, root, members, def, flyouts) then
+			-- A frame is protected while a protected one is anchored to it.
+			local fixed = fight and h.frame:IsProtected()
+			if not fixed and Measure(h, root, members, def, flyouts) then
 				measured[#measured + 1] = h
 				h.def, h.laid = def, members
 				for _, box in ipairs(members) do holds[box] = h end
@@ -1770,6 +1819,7 @@ local function Lay()
 			if h.key == id then h:Key(nil) end
 		end
 	end
+	if fight then return end
 	for _, box in ipairs(docked) do
 		-- A housing made just now can have changed the distance. The piece moved, so the housings have to follow.
 		if G.Reseat(box) then G.Soon(true) end

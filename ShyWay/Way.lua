@@ -17,7 +17,8 @@
 --   Shy.Way.Paced(seconds) -> how long a walk of that many seconds on foot really takes you. Mounted if that's
 --                          quicker, with the time to mount included.
 --   Shy.Way.SetPace(pace)  saves this character's mounted speed. nil or running speed clears it.
---   Shy.Way.Held()         -> true and "loading", "dungeon" or "tram" while no way is worked out
+--   Shy.Way.Held()         -> true and "loading", "dungeon", "tram" or "held" while no way is worked out. "held":
+--                          another addon holds background work (Shy.Work)
 --
 -- Events:
 --   SHY_TERRAIN (reason)       answers may have changed. "pace": your speed changed. "way": ShyWay was turned off or
@@ -29,11 +30,13 @@ local Way = {
 }
 local none = Shy.Way   -- ShyCore's version
 Shy.Way = Way
+if Shy.Work then Shy.Work.Ways(Way) end
 
 -- Held ---------------------------------------------------------------------------------------------------
 -- Nothing is worked out during a loading screen (your position isn't known yet), in a dungeon or raid (there's no way
--- to show) or in the tram (the game gives no position there). The metatable below wraps every function named in ASKS as
--- its file defines it, so callers don't have to check. SHY_TERRAIN "found" fires when it ends, so they ask again.
+-- to show), in the tram (the game gives no position there), or while Shy.Work holds "route". The metatable below wraps
+-- every function named in ASKS as its file defines it, so callers don't have to check. SHY_TERRAIN "found" fires when
+-- it ends, so they ask again.
 local HOLD = { party = true, raid = true }   -- battlegrounds aren't held: they have quests outdoors
 -- Returns "dungeon", "tram" or false.
 local function Inside()
@@ -45,7 +48,10 @@ local function Inside()
 	if map == nil or issecretvalue(map) then return false end
 	return map == tram.map and "tram"
 end
-local inside = Inside()
+local halted = false         -- Shy.Work holds "route"
+local inside                 -- why no way is worked out, besides a loading screen: Inside(), or "held"
+local function Look() inside = Inside() or (halted and "held") end
+Look()
 
 function Way.Held()
 	if inside then return true, inside end
@@ -55,16 +61,24 @@ end
 
 -- What each function returns while held. "working" is also what they return while a way is being worked out.
 local function Working() return nil, "working" end
+-- A trail that's already known stays while work is held.
+local function Kept(world, north, west, toNorth, toWest)
+	if inside == "held" then
+		local way, at, short = Way.Trailed(world, toNorth, toWest, north, west)
+		if way then return way, at, short end
+	end
+	return nil, "working"
+end
 local function Unknown() return nil end
 local function Idle() return 0, 0 end
 local ASKS = { Journey = Working, Ask = Working, AskWay = Working, With = Working, Without = Working, Seconds = Working,
-	Way = Working, Trail = Working, Sealed = Unknown, NoWay = Unknown, Work = Idle }
+	Way = Working, Trail = Kept, Sealed = Unknown, NoWay = Unknown, Work = Idle }
 setmetatable(Way, { __newindex = function(self, key, value)
 	local held = ASKS[key]
 	if held and type(value) == "function" then
 		local ask, Held = value, Way.Held
 		value = function(...)
-			if Held() then return held() end
+			if Held() then return held(...) end
 			return ask(...)
 		end
 	end
@@ -82,14 +96,31 @@ local function Tell()
 	end
 end
 Shy:On("SHY_LOADING", function(up)
-	if not up then inside = Inside() end
+	if not up then Look() end
 	Tell()
 end)
 -- ShyWay can also be loaded after the loading screen, when setup turns it on.
 Shy:On("SHY_LOGIN", function()
-	inside = Inside()
+	Look()
 	Tell()
 end)
+
+-- Shy.Work's hold on "route". Unhalted runs fn as if there were none, for the routes worked out inside a hold (Plan.lua).
+function Way.Halt(on)
+	halted = on
+	Look()
+	Tell()
+end
+function Way.Unhalted(fn, ...)
+	local was = halted
+	halted = false
+	Look()
+	local ok, a, b, c, d = pcall(fn, ...)
+	halted = was
+	Look()
+	if not ok then error(a, 0) end
+	return a, b, c, d
+end
 
 -- Turns ShyWay off or on without a reload. ShyWay's files check Way.asleep.
 function Way.Sleep(asleep)
@@ -157,7 +188,7 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event, name)
 	if event == "PLAYER_ENTERING_WORLD" then
-		inside = Inside()
+		Look()
 		Tell()
 	end
 	if event ~= "ADDON_LOADED" then

@@ -80,9 +80,34 @@ end
 local CARRIED = {}
 for kind in pairs(SUPPLIES) do CARRIED[kind] = true end
 
-local function SupplyIcon(job)
-	local spells = job.supply and SUPPLIES[job.supply[1]]
-	return spells and C_Spell.GetSpellTexture(spells[1])
+-- kind -> the item whose icon a key shows while you carry nothing of that kind. Not the icon of the kind's spell, because
+-- the client has only a placeholder for some, such as Restore Mana.
+local SAMPLES = {
+	food = 4540, drink = 159, potion = 13446, mana = 13444, rage = 13442, energy = 7676, bandage = 14530,
+	healthstone = 9421, soulstone = 16892, managem = 8008, instant = 6947, venom = 2892,
+}
+
+-- What Keys.Bags returned: { bars, level, best }. bars and level are Keys.bars and your level at that time.
+local found = {}
+local function Found()
+	local level = UnitLevel("player")
+	if found.bars ~= Keys.bars or found.level ~= level then
+		found.bars, found.level, found.best = Keys.bars, level, Keys.Bags()
+	end
+	return found.best
+end
+
+-- The icon of a key for items: the item it uses now, else the kind's sample.
+-- spell: what the key casts while you carry none, such as Create Healthstone. Then this returns nil instead of a sample.
+local function SupplyIcon(job, spell)
+	if not job.supply then return nil end
+	if job.hand then return C_Spell.GetSpellTexture(job.hand) end   -- the button shows the spell that takes the item
+	local best = Found()
+	for _, kind in ipairs(job.supply) do
+		if best[kind] then return C_Item.GetItemIconByID(best[kind]) end
+	end
+	local sample = not spell and SAMPLES[job.supply[1]]
+	return sample and C_Item.GetItemIconByID(sample) or nil
 end
 
 -- Lets the game draw a frame if a coroutine is running this, so long work doesn't freeze it.
@@ -118,7 +143,7 @@ function Keys.At(jobs, opts, level, addon, real, scheme)
 			local spell = ids and ids[1]
 			if pinned[job.name] then seat = Where(pinned[job.name], opts) end
 			at[job] = { key = seat, spell = spell, name = does and does[1], does = does or {}, ids = ids or {}, whens = whens or {},
-				icon = spell and C_Spell.GetSpellTexture(spell) or (job.make and select(2, job.make())) or SupplyIcon(job) }
+				icon = SupplyIcon(job, spell) or spell and C_Spell.GetSpellTexture(spell) or job.make and select(2, job.make()) or nil }
 		end
 		if i % 4 == 0 then YieldTurn() end
 	end
@@ -142,7 +167,7 @@ end
 
 -- Two counters. Whatever you work out from the keys is outdated once one of them has changed.
 -- Keys.gen goes up when the keys are set up or put back, or when your spells, talents or way of moving change.
--- Keys.bars goes up when a button, macro, key binding or bag may have changed.
+-- Keys.bars goes up when a button, macro, key binding or bag may have changed, or when the game has loaded an item in a bag.
 Keys.gen = 0
 Keys.bars = 0
 do
@@ -181,6 +206,7 @@ local function Stamp(jobs, build, addon, scheme)
 		parts[#parts + 1] = tostring(job.name)
 		parts[#parts + 1] = tostring(job.key)
 		if job.key and not pad then parts[#parts + 1] = Action(job.key) end
+		if job.supply then parts[#parts + 1] = tostring(SupplyIcon(job, true)) end
 	end
 	if not pad then
 		for _, key in ipairs(Scheme().prime) do parts[#parts + 1] = Action(key) end

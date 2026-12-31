@@ -94,7 +94,7 @@ function P.BandFont(size) return Font("band", size, true) end
 -- that object's shadow too. Our font objects have none.
 function P.Letter(fs, font)
 	fs:SetFontObject(font)
-	fs.cutOf = nil   -- Plate:CutName measured with the old font
+	fs.fitOf, fs.shyPoints = nil, nil   -- Plate:FitCell measured with the old font
 	local object = L.NAMES.object and _G[L.NAMES.object]
 	if object then
 		fs.shyShade = true
@@ -148,6 +148,14 @@ function Ink.Of(file, size, flags, scale, capitals)
 		by[slot] = m
 	end
 	return m[1], m[2], m[3], m[4]
+end
+
+-- Measured at four pixels a unit, where rounding to whole pixels matters little.
+function L.Capitals(size)
+	size = size + P.NameBoost()
+	if L.Letters() then size = math.floor(size * GAME_NAME + 0.5) end
+	local _, _, _, tall = Ink.Of(Ink.File("name"), size, L.NAMES.flags, 4, true)
+	return tall > 0 and tall or size * L.RAID.cap
 end
 
 -- The largest size up to `want` whose ink and outline fit `room`, in whole pixels when `per` is known.
@@ -778,7 +786,7 @@ function Plate:Arrange()
 				if id == "name" then P.Letter(texts[id], font) else texts[id]:SetFontObject(font) end
 			end
 		end
-		if texts.name then texts.name.shyBand, texts.name.shyLess = nil, nil end
+		if texts.name then texts.name.shyBand = nil end
 		wipe(self.memory)   -- texts were truncated to the old room
 		if self.role then self.role:Hide() end   -- seated and shown again by UpdateRole
 	end
@@ -788,8 +796,8 @@ function Plate:Arrange()
 		wipe(self.wants)
 		for _, mark in ipairs(layout.marks) do self.wants[mark.id] = true end
 	end
-	-- Plate:Flow reads these: text sizes and how many letters the name has room for.
-	self.nameSize, self.healthSize, self.nameLimit = layout.texts.name.size, layout.texts.health.size, layout.nameLimit
+	-- Plate:Flow reads these.
+	self.nameSize, self.healthSize = layout.texts.name.size, layout.texts.health.size
 	-- A party cell's width follows the plates under it. A lone frame uses its box's width (Place's Fit).
 	local size, fitted = (L.Size(self.kind)), self.owner:GetWidth()
 	self.width = (fitted > 0 and math.abs(fitted - size) < 1) and fitted or size
@@ -883,6 +891,8 @@ function Plate:Lettered(id, rect)
 	if cap and want > cap then want = cap end
 	local says = L.NUMBERS
 	local file, flags = says.file or Ink.File("value"), P.NumberFlags()
+	-- A group's cell fills with the class color, and red reads on few of them. A bold edge puts it on black everywhere.
+	if layout.first and flags == "OUTLINE" and not self.rects.band then flags = "THICKOUTLINE" end
 	-- Scale from the pixels per unit read at layout, so no game call here.
 	local per = self.per
 	local scale = per and per * PixelUtil.GetPixelToUIUnitFactor()
@@ -939,7 +949,7 @@ end
 -- Resolves T.db.barAlign ("look", "right", "center", "left", "outer", "inner", "split") into the primary side and
 -- whether a secondary split string sits at the opposite end. Group cells with names on the bar stay right-aligned.
 local function ResolveAlign(layout, mirrored)
-	if layout.short then return layout.under and "left" or "right", false end   -- under: on the line below the name
+	if layout.short then return "right", false end
 	local pick = ns.T.db.barAlign or "right"
 	if pick == "look" then pick = L.NUMBERS.align end
 	if pick == "split" then return mirrored and "left" or "right", true end
@@ -1018,6 +1028,21 @@ function Plate:EnsurePowerSegs()
 	return segs
 end
 
+-- Returns how far above the health bar's middle the name is, and the missing health if it's on a second line (else nil).
+-- A raid cell's lines are measured from the bar's top (L.RaidCell).
+function Plate:Lifts()
+	local layout, health = self.layout, self.rects and self.rects.health
+	local folds = layout.folds
+	if folds and health and not self.rects.band and health[3] < folds[1] and health[4] >= folds[2] then
+		local caps, figures = L.Capitals(layout.texts.name.size), layout.texts.health.size * L.RAID.cap
+		local gap = math.min(L.RAID.apart, (health[4] - caps - figures) / 3)
+		return (figures + gap) / 2, -(caps + gap) / 2
+	end
+	if not (layout.line and health) then return layout.lift or 0, nil end
+	local middle = health[4] / 2
+	return middle - layout.line, layout.second and middle - layout.second or nil
+end
+
 -- Returns a bar's number insets and rise (Ink.Ends, Ink.Rise). `ringRight`: a ring covers the bar's right end.
 function Plate:Seated(id, ringRight)
 	local rect = self.rects and self.rects[id]
@@ -1027,8 +1052,10 @@ function Plate:Seated(id, ringRight)
 	local per, from = self.per, self.useOrigin and self.originY or 0
 	local lead, trail, under, tall = self:Lettered(id, rect)
 	local left, right = Ink.Ends(rect, clearL, clearR, lead, trail, per)
-	local lift = id == "health" and (self.layout.under or self.layout.lift) or 0
-	return left, right, Ink.Rise(rect, from, lift, under, tall, per)
+	local lift, second = 0, nil
+	if id == "health" then lift, second = self:Lifts() end
+	if second then right = right + (self.layout.clear or 0) end
+	return left, right, Ink.Rise(rect, from, second or lift, under, tall, per)
 end
 
 function Plate:EnsureSplit(which, mirrored)
@@ -1058,10 +1085,10 @@ function Plate:HangWords(mirrored)
 	local segs = self.healthSegs
 	local health, power = rects.health, rects.power
 	local healthClear, powerClear = health.clear, power and power.clear or 0
-	local lift = layout.lift or 0
+	local lift, second = self:Lifts()
 	local frameMirrored = L.Mirrored(self.kind)
 	self.clearL = mirrored and 0 or healthClear
-	self.hungLift, self.hungUnder, self.hungClear, self.hungPower = lift, layout.under, healthClear, powerClear
+	self.hungLift, self.hungSecond, self.hungClear, self.hungPower = lift, second, healthClear, powerClear
 	local side, split = ResolveAlign(layout, frameMirrored)
 	self.healthSide, self.powerSide, self.splitOn = side, side, split
 
@@ -1133,10 +1160,6 @@ function Plate:Flow()
 	if not self.rects or layout ~= L.Of(self.kind) or self.useOrigin then return self:Relay() end
 	local words = layout.texts
 	if words.name.size ~= self.nameSize or words.health.size ~= self.healthSize then return self:Relay() end
-	if layout.nameLimit ~= self.nameLimit then
-		self.nameLimit = layout.nameLimit
-		self:Rename()
-	end
 	self.width = (L.Size(self.kind))
 	local on, give, mirrored, inset, ring = false, 0, false, 0, 0
 	if ns.Portrait then on, give, mirrored, inset, ring = ns.Portrait.Room(self) end
@@ -1144,9 +1167,12 @@ function Plate:Flow()
 	self:SnapBars(rects, self.per)
 	self:LayBars()
 	-- The words' pixel seat is found again once the size settles (Plate:Arrange).
-	if (layout.lift or 0) ~= self.hungLift or layout.under ~= self.hungUnder or rects.health.clear ~= self.hungClear
+	local lift, second = self:Lifts()
+	if lift ~= self.hungLift or second ~= self.hungSecond or rects.health.clear ~= self.hungClear
 		or (rects.power and rects.power.clear or 0) ~= self.hungPower then
 		self:HangWords(mirrored)
+	elseif layout.first then
+		self:FitCell()
 	end
 	if ns.Portrait then ns.Portrait.Flow(self, on, mirrored) end
 	if self.alarm and self.alarm.on then self:SpanAlarm() end
@@ -1156,16 +1182,6 @@ function Plate:Relay()
 	self:Arrange()
 	self:Update()
 	if self.sample then self:Sample(self.sample) end
-end
-
-function Plate:Rename()
-	local unit, s = self.unit, self.sample
-	if s and not (unit and UnitExists(unit)) then
-		Texts.WriteSampleName(self.texts.name, s, self.layout.nameLimit)
-		self:CutName()
-	elseif unit and UnitExists(unit) then
-		self:UpdateName()
-	end
 end
 
 -- Mirrors a texture or mask left for right. Set it before the atlas, which keeps it, as NineSlice does.
@@ -1525,7 +1541,7 @@ local NO_RING = {}
 local CORNER = {
 	edge_top = { "TOP", 0.5, 0 }, edge_top_left = { "TOPLEFT", 0, 0 }, edge_top_right = { "TOPRIGHT", 1, 0 },
 	edge_bottom = { "BOTTOM", 0.5, 1 }, edge_bottom_left = { "BOTTOMLEFT", 0, 1 }, edge_bottom_right = { "BOTTOMRIGHT", 1, 1 },
-	center = { "CENTER", 0.5, 0.5 }, ring = { "TOPLEFT", 0, 0 },
+	edge_right = { "RIGHT", 1, 0.5 }, center = { "CENTER", 0.5, 0.5 }, ring = { "TOPLEFT", 0, 0 },
 }
 
 -- Lays out only when the shown marks, the combo riser or the width changed.
@@ -1608,10 +1624,19 @@ local FOLLOWS = {
 }
 for i = 1, L.BOSS.seats do FOLLOWS.INSTANCE_ENCOUNTER_ENGAGE_UNIT["boss" .. i] = true end
 
+-- The plates whose name depends on the others in your group (`first` in the layout).
+local named = setmetatable({}, { __mode = "k" })
+function Units.SharedChanged()
+	for plate in pairs(named) do
+		if plate.unit and UnitExists(plate.unit) then plate:WriteName() end
+	end
+end
+
 -- One listener for all plates. UNIT_PET goes only to its owner's plate and the pet's (`master`).
 local world
 local World = Shy.Clocked("frames: your group and target", function(_, event, arg1, arg2, arg3)
 	if event == "VOICE_CHAT_CHANNEL_MEMBER_SPEAKING_STATE_CHANGED" then P.Heard(arg1, arg2, arg3) end
+	if event == "GROUP_ROSTER_UPDATE" and next(named) then Units.Recount() end
 	local whose = event == "UNIT_PET" and not Secret(arg1) and arg1 or nil
 	for i = 1, #plates do
 		local plate = plates[i]
@@ -1619,6 +1644,7 @@ local World = Shy.Clocked("frames: your group and target", function(_, event, ar
 			plate:OnEvent(event, arg1, arg2, arg3)
 		end
 	end
+	if event == "GROUP_ROSTER_UPDATE" then P.Agree() end   -- somebody whose name was too long may have left
 end)
 
 -- "targettarget" fires no unit events, so its frame polls health and power. UNIT_TARGET reports most changes.
@@ -1737,7 +1763,7 @@ local HANDLERS = {
 	UNIT_HEAL_PREDICTION = "UpdateHeals", UNIT_ABSORB_AMOUNT_CHANGED = "UpdateShield",
 	UNIT_THREAT_SITUATION_UPDATE = "UpdateEdge", UNIT_IN_RANGE_UPDATE = "UpdateReach",
 	UNIT_POWER_UPDATE = "UpdatePower", UNIT_POWER_FREQUENT = "UpdatePower", UNIT_MAXPOWER = "UpdatePower",
-	UNIT_NAME_UPDATE = "UpdateName",
+	UNIT_NAME_UPDATE = "Renamed",
 	UNIT_LEVEL = "UpdateClass", UNIT_CLASSIFICATION_CHANGED = "UpdateClass",
 }
 
@@ -1861,18 +1887,34 @@ function Plate:Update(newUnit)
 end
 
 -- A name in a band is written whole, in a smaller font if it's long (Plate:FitName). One that doesn't fit at the smallest
--- size is shortened, except on a frame in the game's art, where its box cuts it as in the game.
+-- size is shortened, except on a frame in the game's art, where its box cuts it as in the game. A group's cell picks from
+-- the names it was offered in either place (Plate:FitCell).
 function Plate:WriteName()
 	local name, unit, layout = self.texts.name, self.unit, self.layout
-	local band = self.rects and self.rects.band and (self.gameFramed or not layout.first)
+	local band = self.rects and self.rects.band
+	if layout.first and not named[self] then
+		local none = next(named) == nil
+		named[self] = true
+		if none then Units.Recount() end
+	end
 	Texts.WriteName(name, unit, not band and layout.nameLimit or nil, layout.first, self.gameFramed)
-	self:CutName()
-	if not band or (name.shySaid ~= nil and name.shySaid == name.fitSaid) then return end
+	self.secretName = layout.first == true and name.shyWhole == nil or nil
+	if layout.first and not band then
+		if self.secretName then self:WriteSecret() end
+		return self:FitCell()
+	end
+	if not band or (name.shySaid ~= nil and name.shySaid == name.fitTo) then return end
 	self:ArrangeName()
-	if name.fitTight and not self.gameFramed then
+	if name.fitTight and not self.gameFramed and not layout.first then
 		Texts.WriteName(name, unit, layout.nameLimit, layout.first, false)
 		self:ArrangeName()
 	end
+end
+
+-- A member's name can arrive after the member.
+function Plate:Renamed()
+	if self.layout.first then Units.Recount() end
+	self:UpdateName()
 end
 
 function Plate:UpdateName()
@@ -2035,9 +2077,9 @@ function Plate:Says()
 	local short, mode = self.layout.short == true, db.healthText
 	if short then
 		if self:HealthHovered() and db.cell.hover and db.cell.hover ~= "off" then
-			return false, db.cell.hover
+			return false, self:Shorter(db.cell.hover)
 		end
-		local text = db.cell.text
+		local text = self:Shorter(db.cell.text)
 		if text ~= "missing" then short, mode = false, text end
 		return short, mode
 	end
@@ -2058,7 +2100,7 @@ function Plate:WriteHealthWords()
 	end
 	if powerPreview then
 		local opts = POWER_OPTS
-		opts.mode, opts.hovered, opts.idle = db.powerHover, true, false
+		opts.mode, opts.hovered, opts.idle = self:Shorter(db.powerHover), true, false
 		opts.inkMode, opts.side, opts.splitFs, opts.restingMode, opts.segsFn = "power", "right", nil, nil, nil
 		Texts.WritePower(self.healthSegs, unit, opts)
 		return
@@ -2108,8 +2150,9 @@ function Plate:RefreshTexts()
 	local unit, s = self.unit, self.sample
 	if s and not (unit and UnitExists(unit)) then
 		local db = ns.T.db
+		if self.layout.first then self:FitCell() end
 		if self.layout.short and self.hoveredBar == "power" and db.powerHover ~= "off" and not s.dead then
-			Texts.WriteSamplePower(self.healthSegs, s, db.powerHover)
+			Texts.WriteSamplePower(self.healthSegs, s, self:Shorter(db.powerHover))
 			if self.saidHidden ~= false then
 				self.said:SetAlpha(1)
 				self.saidHidden = false
@@ -2127,6 +2170,7 @@ function Plate:RefreshTexts()
 		return
 	end
 	if not (unit and UnitExists(unit)) then return end
+	if self.layout.first then self:FitCell() end   -- the number beside the name can be a longer one now
 	self:WriteHealthWords()
 	self:HurtOnly()
 	self:WritePowerWords()
@@ -2560,16 +2604,19 @@ local function ComboLight(combo, elapsed)
 end
 
 -- Shows with points on the target, or empty on an attackable target while your power is energy, or on any target
--- while ShyBuffs' icons sit on it (ns.Plinth). A secret count lights the blades through a curve.
+-- while ShyBuffs' icons sit on it (ns.Plinth). A druid's shows only in cat form, or with points in a vehicle.
+-- A secret count lights the blades through a curve.
 function Plate:UpdateCombo(points, source)
 	local combo = self.combo
 	local secret = Secret(points)
 	local ready = self.unit == "target" and (ns.Plinth()
 		or UnitPowerType("player") == Enum.PowerType.Energy and UnitCanAttack("player", "target"))
-	local up = (secret or points > 0 or ready) and true or false
+	local counts = source == "vehicle" or ns.Builds()
+	local up = (counts and (secret or points > 0) or ready) and true or false
 	if up ~= combo.up then
 		combo.up = up
 		combo:SetShown(up)
+		Shy:Fire("SHY_COMBO", up)
 	end
 	for i, seg in ipairs(combo.segs) do
 		-- Branch written out: `secret and x or y` would truth-test a secret percent.
@@ -2915,18 +2962,19 @@ function Plate:RoleSpot()
 	return spot, art, k
 end
 
--- Sets the font of a name in its band, if it changed.
-local function LetterBand(plate, name, size)
-	if name.shyBand == size and name.shyBandLettered == plate.lettered then return end
-	name.shyBand, name.shyBandLettered = size, plate.lettered
-	P.Letter(name, Font("band", size - P.NameBoost(), true))
+-- Sets the font of a name in its band, if it changed. narrow: the face of the cells' names, which is a third narrower.
+local function LetterBand(plate, name, size, narrow)
+	narrow = narrow or false
+	if name.shyBand == size and name.shyBandLettered == plate.lettered and name.shyBandNarrow == narrow then return end
+	name.shyBand, name.shyBandLettered, name.shyBandNarrow = size, plate.lettered, narrow
+	P.Letter(name, Font(narrow and "name" or "band", size - P.NameBoost(), true))
 	name.shyInk = nil   -- setting the font object also set its color
 	if plate.unit then Texts.InkName(name, plate.unit, true) end
 end
 
--- The largest font size up to `size` at which a string's whole text fits `room`, never under Ink.LEAST. Returns the size
--- and whether the text fits. letter(size) sets the string's font. A secret text can't be measured, so it gets the size
--- at which L.SECRET_TEXT letters fit.
+-- The largest font size up to `size` at which a string's whole text fits `room`, never under Ink.LEAST. Returns the size,
+-- whether the text fits, and its width. letter(size) sets the string's font. A secret text can't be measured, so it gets
+-- the size at which L.SECRET_TEXT letters fit, and no width.
 function P.FitWidth(fs, size, room, letter)
 	letter(size)
 	local width = fs:GetUnboundedStringWidth()
@@ -2940,17 +2988,89 @@ function P.FitWidth(fs, size, room, letter)
 		letter(size)
 		width = fs:GetUnboundedStringWidth()
 	end
-	return size, width <= room
+	return size, width <= room, width
+end
+
+P.CLEAR = 8      -- a name in a band that would be smaller than this gets the narrow face, if it is larger in that
+P.SMALL = 8      -- the smallest font size of a first name. Only one that is still too long loses letters
+P.LETTERS = 3    -- the fewest letters of a name
+
+-- Writes the best of a cell's names (Texts.WriteName) that fits `room`: the whole one down to the size `least`, else the
+-- short one down to `low`, else that one's first letters. letter(size) sets the string's font. `face`: a key for the
+-- font. only: leave the whole one out if there is a short one. Returns the size, and the range of rooms (from, below)
+-- with the same outcome.
+-- A name is measured once at `size`. Its width at another size follows from that, and is only checked.
+function P.Pick(name, size, room, least, low, letter, face, only)
+	local whole, short, below = name.shyWhole, name.shyShort, math.huge
+	local kept = name.shyWide
+	if not kept then
+		kept = {}
+		name.shyWide = kept
+	end
+	if kept.whole ~= whole or kept.size ~= size or kept.face ~= face then
+		kept.whole, kept.size, kept.face, kept[1], kept[2] = whole, size, face, nil, nil
+	end
+	if short == whole then short = nil end
+	local text, last
+	for i = only and short and 2 or 1, short and 2 or 1 do
+		text = i == 1 and whole or short
+		last = math.min(size, i == 1 and short and least or low)
+		local wide = kept[i]
+		if not wide or (i == 2 and kept.short ~= short) then
+			letter(size)
+			Texts.Say(name, text)
+			wide = name:GetUnboundedStringWidth()
+			if Secret(wide) then return size, 0, math.huge end
+			-- A width of 0 is the game's answer while the font isn't loaded. It isn't kept, and the empty range of rooms
+			-- makes the caller ask again.
+			if wide == 0 and text ~= "" then
+				kept[i] = nil
+				return size, math.huge, 0
+			end
+			kept[i] = wide
+			if i == 2 then kept.short = short end
+		end
+		local points = wide <= room and size or math.min(size - 1, math.floor(size * room / wide))
+		if points >= last then
+			letter(points)
+			Texts.Say(name, text)
+			local width = points == size and wide or name:GetUnboundedStringWidth()
+			while width > room and points > last do
+				points = points - 1
+				letter(points)
+				width = name:GetUnboundedStringWidth()
+			end
+			if width <= room then
+				if points < size then below = math.min(below, wide * (points + 1) / size) end
+				return points, width, math.max(below, room + 0.01)
+			end
+		end
+		below = math.min(below, wide * last / size)
+	end
+	letter(last)
+	-- The letters of a surname stay: they tell two members with the same first name apart.
+	local tail = name.shyTail or ""
+	if tail ~= "" and text:sub(-#tail) == tail then text = text:sub(1, -#tail - 1) else tail = "" end
+	for letters = UI.Letters(text) - 1, P.LETTERS, -1 do
+		Texts.Say(name, Units.Sub(text, 1, letters) .. tail)
+		local width = name:GetUnboundedStringWidth()
+		if width <= room then return last, width, math.max(below, room + 0.01) end
+		below = math.min(below, width)
+	end
+	return last, 0, math.max(below, room + 0.01)
 end
 
 -- P.FitWidth for the name in its band. The result is kept until the text, the font or the room changes.
 -- name.fitTight: the name doesn't fit at the smallest size either.
 function Plate:FitName(size, room)
 	local name = self.texts.name
-	local said = name.shySaid   -- nil for a secret name
-	if said ~= nil and name.fitSaid == said and name.fitFrom == size and name.fitRoom == room and name.fitLettered == self.lettered then
+	local cell = self.layout.first and name.shyWhole or nil
+	local said = cell or name.shySaid   -- nil for a secret name
+	if said ~= nil and name.fitSaid == said and name.fitShort == name.shyShort and name.shySaid == name.fitTo
+		and name.fitForm == P.group.form
+		and name.fitFrom == size and name.fitRoom == room and name.fitLettered == self.lettered then
 		size = name.fitSize
-		LetterBand(self, name, size)
+		LetterBand(self, name, size, name.fitNarrow)
 		return size
 	end
 	local letter = name.fitLetter
@@ -2958,7 +3078,37 @@ function Plate:FitName(size, room)
 		letter = function(points) LetterBand(self, name, points) end
 		name.fitLetter = letter
 	end
-	local fit, whole = P.FitWidth(name, size, room, letter)
+	local fit, whole, wide
+	local narrow = false
+	if cell then
+		-- The game writes the whole name in this art, so it gets as small as any text may before the group loses its
+		-- surnames.
+		local only = false
+		if self.layout.first == true then
+			if self:VoteBand(size, room, letter) then P.Agree() end
+			only = self.vote ~= nil and P.group.form == 4
+		end
+		fit, whole = P.Pick(name, size, room, Ink.LEAST, Ink.LEAST, letter, self.lettered, only), true
+	else
+		fit, whole, wide = P.FitWidth(name, size, room, letter)
+		-- The game's art keeps the game's letters, and a look that sets letters keeps those.
+		if said ~= nil and wide and (not whole or fit < math.min(size, P.CLEAR)) and not self.gameFramed and not L.Letters() then
+			local narrower = name.narrowLetter
+			if not narrower then
+				narrower = function(points) LetterBand(self, name, points, true) end
+				name.narrowLetter = narrower
+			end
+			local small, fits, across = P.FitWidth(name, size, room, narrower)
+			if fits and (not whole or small > fit) then
+				fit, whole, wide, narrow = small, true, across, true
+			else
+				letter(fit)
+			end
+		end
+		if wide == 0 and said ~= "" then said = nil end   -- the font isn't loaded yet: measured again at the next call
+	end
+	name.fitNarrow = narrow
+	name.fitTo, name.fitShort, name.fitForm = said and name.shySaid, name.shyShort, P.group.form
 	name.fitSaid, name.fitFrom, name.fitRoom, name.fitLettered = said, size, room, self.lettered
 	name.fitSize, name.fitTight = fit, not whole
 	return fit
@@ -2967,14 +3117,15 @@ end
 -- The name starts after its lead (role icon or pet mood, Mood.lua) when that shows.
 function Plate:ArrangeName()
 	local name, segs = self.texts.name, self.healthSegs
-	local lift = self.layout.lift or 0
+	local layout = self.layout
+	local lift, second = self:Lifts()
 	local lead = self.lead or self.role
 	-- Your pet's mood sits past the frame's right end, as the game's does, in the room its box keeps (ns.MoodOut).
 	local outside = self.rects ~= nil and self.moodHit ~= nil and lead == self.lead and ns.MoodOut()
 	local spot, art, k
 	if self.role then spot, art, k = self:RoleSpot() end
 	if self.role and lead == self.role then
-		local side = spot and spot[3] * k or GLYPH
+		local side = spot and spot[3] * k or layout.line and L.RAID.sign or GLYPH
 		Sized(lead, side, side)
 	end
 	if lead == self.role and spot then
@@ -2991,12 +3142,14 @@ function Plate:ArrangeName()
 			Pin(lead, "CENTER", self.owner, "RIGHT", L.MOOD_OUT.gap * k + lead.ring / 2 + L.MOOD_OUT.line, (rows.art / 2 - bars) * k)
 		else
 			if self.moodHit and lead == self.lead then ns.Mood.Seat(lead, false) end
-			Pin(lead, "LEFT", self.bars.health, "LEFT", L.TEXT_INSET + (self.clearL or 0), lift)
+			local at = lead == self.role and not layout.gutter and second or lift
+			Pin(lead, "LEFT", self.bars.health, "LEFT", L.TEXT_INSET + (self.clearL or 0), at)
 		end
 	end
 	local band = self.rects and self.rects.band
 	Hung(name, band and "band" or "line")
 	if band then
+		self:DropSurname()
 		-- The game's name size, scaled with the frame. Smaller where capitals and outline won't fit the band (Ink.Fit).
 		local boost = P.NameBoost()
 		local per, file = self.per, Ink.File("band")
@@ -3006,7 +3159,8 @@ function Plate:ArrangeName()
 		local inkLead, trail, under, tall = Ink.Of(file, want, flags, scale, true)
 		local inset = band.inset or L.TEXT_INSET
 		local size = self:FitName(Ink.Fit(want, tall, flags, band.h, per), band.w - 2 * inset)
-		if size ~= want then inkLead, trail, under, tall = Ink.Of(file, size, flags, scale, true) end
+		if name.fitNarrow then file = Ink.File("name") end
+		if size ~= want or name.fitNarrow then inkLead, trail, under, tall = Ink.Of(file, size, flags, scale, true) end
 		-- Capitals centred on the band in whole pixels. Shifted across because a string's box keeps more room after its
 		-- letters than before.
 		local from = self.useOrigin and self.originY or 0
@@ -3024,66 +3178,488 @@ function Plate:ArrangeName()
 		end
 		return
 	end
-	-- After its lead, a raid cell's name is smaller, so it fits beside the health it has lost (`led` in the layout).
-	local after = lead ~= nil and lead:IsShown() and not outside
-	local led = after and self.layout.led or nil
-	local less = led and led.points or 0
-	if name.shyBand or (name.shyLess or 0) ~= less then
-		name.shyBand, name.shyLess = nil, less
-		local def = self.layout.texts.name
-		P.Letter(name, Font(def.font, def.size - less))
-		name.shyInk = nil   -- setting the font object also set its color
-		if self.unit then Texts.InkName(name, self.unit, self.gameFramed) end
+	if name.shyBand then
+		name.shyBand = nil
+		self:LetterName()
 	end
-	if after then
-		Pin(name, "LEFT", lead, "RIGHT", led and led.gap or 3, 0)
-	else
-		Pin(name, "LEFT", self.bars.health, "LEFT", L.TEXT_INSET + (self.clearL or 0), lift)
-	end
-	local layout = self.layout
-	if layout.cell then
-		-- As wide as the bar, so the game never ends it in dots. nameLimit and CutName keep it clear of the number.
-		Pin(name, "RIGHT", self.bars.health, "RIGHT", -L.TEXT_INSET, lift)
-	else
-		Pin(name, "RIGHT", segs[#segs], "LEFT", -L.TEXT_SPACING, 0)
-	end
+	-- A raid cell's icon has a fixed place, so its name starts at the same one with and without it.
+	self.nameLead = layout.gutter or 0
+	local after = lead ~= nil and lead:IsShown() and not outside and not layout.line
+	if after then self.nameLead = lead:GetWidth() + 3 end
+	self.nameAfter = after and lead or nil
+	self:SeatOne()
+	name.wornForm = nil   -- two lines are seated again
 	if name.shyJustify ~= "LEFT" then
 		name.shyJustify = "LEFT"
 		name:SetJustifyH("LEFT")
 	end
-	local health = self.rects and self.rects.health
-	if layout.cell and health then
-		local room = health[3] - 2 * L.TEXT_INSET - (self.clearL or 0) - (after and lead:GetWidth() + (led and led.gap or 3) or 0)
-		if not layout.under then room = room - L.TEXT_SPACING - P.LOSS * (self.healthPoints or layout.texts.health.size) end
-		self.nameRoom = room
-		self:CutName()
+	if layout.first then self:FitCell() end
+end
+
+-- Puts a line of a name on its bar by its capitals, as the numbers are by their figures (Plate:Seated), so the two are
+-- level. It is as wide as the bar, so the game never ends it in dots. Plate:FitCell keeps it clear of the number.
+-- lift: its middle over the bar's. under: it starts at the bar's end, under the icon before the first line.
+function Plate:SeatLine(fs, points, lift, under)
+	local rect, bar, per = self.rects.health, self.bars.health, self.per
+	if L.Letters() then points = math.floor(points * GAME_NAME + 0.5) end
+	local scale = per and per * PixelUtil.GetPixelToUIUnitFactor()
+	local _, _, foot, tall = Ink.Of(Ink.File("name"), points, L.NAMES.flags, scale, true)
+	local rise = Ink.Rise(rect, self.useOrigin and self.originY or 0, lift, foot, tall, per)
+	local clear = self.clearL or 0
+	Pin(fs, "LEFT", bar, "LEFT", L.TEXT_INSET + clear + (under and 0 or self.nameLead or 0), rise)
+	Pin(fs, "RIGHT", bar, "RIGHT", -L.TEXT_INSET - math.max(0, (rect.clear or 0) - clear), rise)
+end
+
+function Plate:SeatName()
+	local name = self.texts.name
+	self:SeatLine(name, name.shyPoints or self.layout.texts.name.size + P.NameBoost(), (self:Lifts()))
+end
+
+-- Moves the role icon in front of a party's name to a line. A raid's has a fixed place, as has one in the game's art.
+function Plate:SeatRole(lift)
+	local role = self.role
+	if role and self.nameAfter == role and self.layout.first == true and not self.roleSpot then
+		Pin(role, "LEFT", self.bars.health, "LEFT", L.TEXT_INSET + (self.clearL or 0), lift)
 	end
 end
 
--- The width kept for missing health beside a raid cell's name, as a factor of its font size: about "-999".
-P.LOSS = 2.5
-P.LETTERS = 3   -- the fewest letters of a raid cell's name. The least nameLimit (L.RaidCell) too.
-P.BRIEF = { brief = true, style = "veryshort" }   -- the text options of a sample in a `brief` cell (L.RaidCell)
-
--- Takes letters off a raid cell's name until it fits the room ArrangeName measured, so the game never ends it in dots.
--- The room doesn't depend on the number shown. A secret name can't be cut.
-function Plate:CutName()
-	local name, room = self.texts.name, self.nameRoom
-	local whole = name.shyWhole
-	if not (whole and room and self.layout.cell) then return end
-	-- Nothing is measured or written while the same letters are the most that fit. This runs at every step of a resize.
-	if name.cutOf == whole and name.shySaid == name.cutTo and (name.cutWidth <= room or name.cutLeast)
-		and (not name.cutNext or name.cutNext > room) then return end
-	Texts.Say(name, whole)
-	local letters, width, wider = UI.Letters(whole), name:GetUnboundedStringWidth(), nil
-	while letters > P.LETTERS and width > room do
-		letters, wider = letters - 1, width
-		Texts.Say(name, Units.Sub(whole, 1, letters))
-		width = name:GetUnboundedStringWidth()
+-- Seats a name that is on one line. self.nameAfter: the icon it starts after, or nil.
+function Plate:SeatOne()
+	local name, segs = self.texts.name, self.healthSegs
+	local lift, second = self:Lifts()
+	-- The role icon is beside the number on a second line, unless the group's names have two lines.
+	if second then self:SeatRole(P.group.form ~= 2 and second or lift) end
+	if self.layout.cell or second then return self:SeatName() end
+	self:SeatRole(lift)
+	if self.nameAfter then
+		Pin(name, "LEFT", self.nameAfter, "RIGHT", 3, 0)
+	else
+		Pin(name, "LEFT", self.bars.health, "LEFT", L.TEXT_INSET + (self.clearL or 0), lift)
 	end
-	-- cutWidth: the width of the text written. cutNext: with one more letter, nil if it's whole. cutLeast: it can't get
-	-- shorter. P.Letter clears cutOf, since the widths are for one font.
-	name.cutOf, name.cutTo, name.cutWidth, name.cutNext, name.cutLeast = whole, name.shySaid, width, wider, letters <= P.LETTERS
+	Pin(name, "RIGHT", segs[#segs], "LEFT", -L.TEXT_SPACING, 0)
+end
+
+-- The width kept beside a cell's name for the number, as a factor of its font size: about "-1.4K" in the raid, "-3200" in
+-- the party, and "5,200/6,100" while a party's cell shows more than the missing health.
+P.LOSS, P.LOST, P.LONG = 2.9, 3.1, 6.2
+P.BRIEF = { brief = true, style = "veryshort" }   -- the text options of a sample in a `brief` cell (L.RaidCell)
+-- The health texts that are one number.
+P.ONE = { missing = true, percent = true, current = true, exactcur = true, smart = true, none = true }
+
+-- The single number a cell shows instead of a longer health or power text.
+P.ONLY = { exact = "exactcur", exactall = "exactcur", exactmiss = "missing", both = "current", bothpct = "current", curpct = "current",
+	full = "current" }
+P.NAMED = 36   -- the least width a party cell keeps for its name beside a long text
+
+-- The room for a cell's name and number together, or nil before the first layout.
+function Plate:LineRoom()
+	local health = self.rects and self.rects.health
+	if not health or self.rects.band then return nil end
+	return health[3] - 2 * L.TEXT_INSET - (health.clear or 0) - (self.nameLead or 0)
+end
+
+-- `mode`, or one number instead where a longer text would cover the name: in every raid cell, and in a party cell that is
+-- too narrow for both.
+function Plate:Shorter(mode)
+	local only = P.ONLY[mode]
+	if not only then return mode end
+	local layout, room = self.layout, self:LineRoom()
+	if layout.cell then return only end
+	local _, second = self:Lifts()
+	local long = P.LONG * (self.healthPoints or layout.texts.health.size)
+	return room and room < long + (second and 0 or P.NAMED) and only or mode
+end
+
+-- The width a cell's name can take, then the width a surname under it can take. They depend on what the number can be,
+-- not on the number shown, so a name doesn't change with every hit.
+function Plate:NameRoom()
+	local layout, room = self.layout, self:LineRoom()
+	if not room then return nil end
+	local _, second = self:Lifts()
+	local kept = P.LOSS
+	if not layout.cell then
+		local short, mode = self:Says()
+		local hover = ns.T.db.powerHover
+		if self.hoveredBar == "power" and hover ~= "off" then short, mode = false, self:Shorter(hover) end
+		kept = (short or P.ONE[mode]) and P.LOST or P.LONG
+	end
+	local beside = room - L.TEXT_SPACING - kept * (self.healthPoints or layout.texts.health.size)
+	-- With the number on a second line, the first one is free. A surname starts under the icon, not after it.
+	return second and room or beside, beside + (self.nameAfter and self.nameLead or 0)
+end
+
+-- Sets the font of a name on its bar, at `points` (default: its layout's size), if it changed.
+function Plate:LetterName(points)
+	local name, def = self.texts.name, self.layout.texts.name
+	points = points or def.size + P.NameBoost()
+	if name.shyPoints == points then return end
+	P.Letter(name, Font(def.font, points - P.NameBoost()))
+	name.shyPoints = points
+	-- Setting the font object also set its color.
+	local unit = self.unit
+	name.shyInk = nil
+	if self.sample and not (unit and UnitExists(unit)) then
+		name.shyInk = Texts.INK
+		name:SetTextColor(Texts.INK[1], Texts.INK[2], Texts.INK[3])
+	elseif unit then
+		Texts.InkName(name, unit, self.gameFramed)
+	end
+end
+
+-- One rule for the names in a party's cells: surnames show in every cell or in none. Every cell with a surname votes for
+-- the forms in which its whole name fits, and the first form that fits them all is used by all:
+--   1  the whole name on one line, about as large as a first name alone
+--   2  the first name over the surname, where the bar is high enough. The bar's height sets both sizes. A name that is
+--      too wide for them is smaller, in its cell only
+--   3  the whole name on one line, smaller, where the bar is too low for two
+--   4  the first name alone, each at the size that fits it (P.Pick)
+-- A member without a surname doesn't vote and only takes the size. A secret name can't be measured: it takes the form and
+-- the size of the others. A vote depends on the cell and its name alone, never on the form in use, so it settles at once.
+-- The room for the missing health is always kept, so no name moves when somebody is hurt.
+-- P.group: the form in use. points: the size of a name on one line. upper, lower: the sizes of two lines.
+P.group = { form = 4 }
+-- WHOLE, SMALLER: the least sizes of forms 1 and 3, as factors of the layout's. UPPER: the same for the first line of
+-- form 2. LOWER: the second line's size as a factor of the first's. HIGH: the least height of the second line's capitals.
+-- NARROWEST: the least size of a line that is too wide.
+-- APART, EDGE: the least room between two lines, and over and under them. MOST: the most between them. SPARE: a font's
+-- width doesn't follow its size exactly.
+P.WHOLE, P.SMALLER, P.UPPER, P.LOWER, P.NARROWEST = 0.88, 0.7, 0.75, 0.72, 11
+P.APART, P.EDGE, P.MOST, P.SPARE, P.HIGH = 1.2, 0.8, 3, 0.98, 8.9
+
+-- The largest size up to `most` at which a text `wide` at `size` fits `room`.
+function P.Largest(wide, size, room, most)
+	if wide <= room and most >= size then return size end
+	return math.min(most, math.floor(size * room * P.SPARE / wide))
+end
+
+-- How far the middles of two lines are over the health bar's, or nil where they don't fit.
+function Plate:TwoLines(upper, lower)
+	local health = self.rects and self.rects.health
+	if not health or self.rects.band or self.layout.cell then return nil end
+	local lift, boost = self.layout.lift or 0, P.NameBoost()
+	local high, low = L.Capitals(upper - boost), L.Capitals(lower - boost)
+	local free = health[4] - 2 * math.abs(lift) - high - low
+	if free < P.APART + 2 * P.EDGE then return nil end
+	local gap = math.min(P.MOST, math.max(P.APART, free * 0.4))
+	return lift + (low + gap) / 2, lift - (high + gap) / 2
+end
+
+-- The largest sizes of two lines for the bar's height, or nil if it is too low. Kept until the height or a font changes.
+function Plate:TwoSizes(size)
+	local health = self.rects and self.rects.health
+	local tall = health and health[4]
+	if self.twoTall ~= tall or self.twoSize ~= size or self.twoFace ~= self.lettered then
+		self.twoTall, self.twoSize, self.twoFace, self.twoUpper, self.twoLower = tall, size, self.lettered, nil, nil
+		for upper = size, math.ceil(size * P.UPPER), -1 do
+			local lower, boost = math.floor(upper * P.LOWER + 0.5), P.NameBoost()
+			while lower < upper and L.Capitals(lower - boost) < P.HIGH do lower = lower + 1 end
+			if self:TwoLines(upper, lower) then
+				self.twoUpper, self.twoLower = upper, lower
+				break
+			end
+		end
+	end
+	return self.twoUpper, self.twoLower
+end
+
+-- Measures the parts of a name once at `size`. Returns false if a width is secret, or 0 because the font isn't loaded.
+function Plate:MeasureName(size, letter)
+	local name = self.texts.name
+	local parts = name.shyParts
+	if not parts then
+		parts = {}
+		name.shyParts = parts
+	end
+	if parts.whole == name.shyWhole and parts.size == size and parts.face == self.lettered then return parts end
+	letter(size)
+	local wides = {}
+	for i, text in ipairs({ name.shyWhole, name.shyGiven, name.shyLast }) do
+		Texts.Say(name, text)
+		wides[i] = name:GetUnboundedStringWidth()
+		if Secret(wides[i]) or wides[i] == 0 then
+			Texts.Say(name, name.shyWhole)
+			return false
+		end
+	end
+	parts.whole, parts.size, parts.face = name.shyWhole, size, self.lettered
+	parts.wide, parts.given, parts.last = wides[1], wides[2], wides[3]
+	return parts
+end
+
+-- Stores a cell's vote: for form 1 and 3 its largest size, for form 2 the sizes of both lines, or false where the name
+-- doesn't fit. Returns whether it changed.
+function Plate:Cast(one, two, three, upper, lower)
+	local vote = self.vote
+	if vote and vote[1] == one and vote[2] == two and vote[3] == three and vote.upper == upper and vote.lower == lower then return false end
+	if not vote then
+		vote = {}
+		self.vote = vote
+	end
+	vote[1], vote[2], vote[3], vote.upper, vote.lower = one, two, three, upper, lower
+	return true
+end
+
+function Plate:Vote(size, letter)
+	-- The number under the mouse can be longer. That is for this cell alone (Plate:WearName).
+	local hovered = self.hoveredBar
+	self.hoveredBar = nil
+	local room, under = self:NameRoom()
+	self.hoveredBar = hovered
+	local parts = self:MeasureName(size, letter)
+	if not parts then return false end
+	local points = P.Largest(parts.wide, size, room, size)
+	local upper, lower = self:TwoSizes(size)
+	local two = upper ~= nil and P.Largest(parts.given, size, room, upper) >= P.NARROWEST
+		and P.Largest(parts.last, size, under, lower) >= P.NARROWEST
+	return self:Cast(points >= math.floor(size * P.WHOLE + 0.5) and points, two, points >= math.floor(size * P.SMALLER + 0.5) and points,
+		two and upper, two and lower)
+end
+
+-- The vote of a cell in the game's art, whose name is on one line at any size.
+function Plate:VoteBand(size, room, letter)
+	if not self.texts.name.shyLast then
+		local had = self.vote ~= nil
+		self.vote = nil
+		return had
+	end
+	local parts = self:MeasureName(size, letter)
+	if not parts then return false end
+	local points = P.Largest(parts.wide, size, room, size)
+	return self:Cast(points >= Ink.LEAST and points, false, false, false, false)
+end
+
+-- Counts the votes, and writes the names again if the form or a size changed.
+function P.Agree()
+	local group = P.group
+	local form, points, upper, lower = 4, nil, nil, nil
+	local voters, secret = 0, false
+	local fits1, fits2, fits3 = true, true, true
+	local one, three = math.huge, math.huge
+	for plate in pairs(named) do
+		if plate.awake and plate.layout.first == true and plate.unit and UnitExists(plate.unit) then
+			local vote = plate.vote
+			if vote then
+				voters = voters + 1
+				if vote[1] then one = math.min(one, vote[1]) else fits1 = false end
+				if vote[3] then three = math.min(three, vote[3]) else fits3 = false end
+				if vote[2] then
+					upper, lower = math.min(upper or math.huge, vote.upper), math.min(lower or math.huge, vote.lower)
+				else
+					fits2 = false
+				end
+			elseif plate.secretName then
+				secret = true
+			end
+		end
+	end
+	if voters == 0 then
+		if secret then return end   -- only secret names now: they keep the form they had
+	elseif fits1 then
+		form, points = 1, one
+	elseif fits2 then
+		form = 2
+	elseif fits3 then
+		form, points = 3, three
+	end
+	if form ~= 2 then upper, lower = nil, nil end
+	if group.form == form and group.points == points and group.upper == upper and group.lower == lower then return end
+	group.form, group.points, group.upper, group.lower = form, points, upper, lower
+	for plate in pairs(named) do
+		-- After a theme change a cell can still be laid out for the game's art, whose rows are gone. Plate:Arrange follows for
+		-- each of them and writes the name in the new form.
+		local stale = plate.useOrigin and not L.GAME_ROWS[plate.layout.key]
+		if plate.awake and not stale and plate.layout.first == true and plate.unit and UnitExists(plate.unit) then
+			if plate.rects and plate.rects.band then
+				plate:ArrangeName()
+			elseif plate.secretName then
+				plate:WriteName()
+			else
+				plate:FitCell()
+			end
+		end
+	end
+end
+
+-- The string for a surname under its first name. Made when one is needed.
+function Plate:Below()
+	local name = self.texts.name
+	local fs = name.shyBelow
+	if not fs then
+		fs = NewText(name:GetParent(), self.layout.texts.name)
+		fs:SetWordWrap(false)
+		fs:SetJustifyH("LEFT")
+		fs:SetAlpha(0.85)
+		name.shyBelow = fs
+	end
+	return fs
+end
+
+function Plate:DropSurname()
+	local fs = self.texts.name.shyBelow
+	if fs and fs:IsShown() then fs:Hide() end
+end
+
+-- Sets the font of the surname under a first name, if it changed.
+function Plate:LetterSurname(fs, points)
+	if fs.shyPoints == points and fs.shyFace == self.lettered then return end
+	P.Letter(fs, Font(self.layout.texts.name.font, points - P.NameBoost()))
+	fs.shyPoints, fs.shyFace = points, self.lettered
+	local ink = self.texts.name.shyInk or Texts.INK   -- setting the font object also set its color
+	fs:SetTextColor(ink[1], ink[2], ink[3])
+end
+
+-- Seats a name on two lines. The surname's text is already written.
+function Plate:SeatTwo(fs, high, low, upper, lower)
+	self:LetterName(upper)
+	self:LetterSurname(fs, lower)
+	self:SeatLine(self.texts.name, upper, high)
+	self:SeatLine(fs, lower, low, true)
+	self:SeatRole(high)
+	fs:Show()
+end
+
+-- Writes a party's name as its first name alone.
+function Plate:WearFirst(size, room)
+	local name = self.texts.name
+	if name.wornForm ~= 4 then
+		name.wornForm, name.fitOf = 4, nil
+		self:DropSurname()
+		self:SeatOne()
+	end
+	return self:PickName(size, room, true)
+end
+
+-- Writes a name with a surname in the group's form. Under the mouse the number can be too long for that. Then this cell
+-- has the first name alone, until the mouse leaves. Nothing is written or measured while nothing changed, because this
+-- runs at every hit and at every step of a resize.
+function Plate:WearName(size, room, under)
+	local name, group, parts = self.texts.name, P.group, self.texts.name.shyParts
+	local form = group.form
+	local high, low, upper, lower
+	if form == 2 then
+		-- The lines are where they are in the other cells, also with a smaller name.
+		high, low = self:TwoLines(group.upper, group.lower)
+		upper, lower = P.Largest(parts.given, size, room, group.upper), P.Largest(parts.last, size, under, group.lower)
+		local over = name.shyOver
+		if not high or upper < P.NARROWEST or lower < P.NARROWEST or over and over.whole == name.shyWhole and over.room == room
+			and over.under == under and over.upper == group.upper and over.face == self.lettered then form = 4 end
+	elseif form ~= 4 and P.Largest(parts.wide, size, room, group.points) < group.points then
+		form = 4
+	end
+	if form == 4 then return self:WearFirst(size, room) end
+	local text, points = name.shyWhole, group.points
+	if form == 2 then text, points = name.shyGiven, upper end
+	if name.wornForm == form and name.wornPoints == points and name.shyPoints ~= nil and name.shySaid == text
+		and (form ~= 2 or name.wornLast == name.shyLast and name.wornLow == low and name.wornLower == lower) then
+		return
+	end
+	name.wornForm, name.wornPoints, name.wornLast, name.wornLow, name.wornLower = form, points, name.shyLast, low, lower
+	name.fitOf = nil
+	Texts.Say(name, text)
+	if form == 2 then
+		local fs = self:Below()
+		Texts.Say(fs, name.shyLast)
+		-- The sizes were worked out from ones measured at another size.
+		self:LetterName(upper)
+		while upper > P.NARROWEST and name:GetUnboundedStringWidth() > room do
+			upper = upper - 1
+			self:LetterName(upper)
+		end
+		self:LetterSurname(fs, lower)
+		while lower > P.NARROWEST and fs:GetUnboundedStringWidth() > under do
+			lower = lower - 1
+			self:LetterSurname(fs, lower)
+		end
+		if name:GetUnboundedStringWidth() > room or fs:GetUnboundedStringWidth() > under then
+			-- Kept, so that it isn't measured again at every hit.
+			local over = name.shyOver or {}
+			name.shyOver = over
+			over.whole, over.room, over.under, over.upper, over.face = name.shyWhole, room, under, group.upper, self.lettered
+			return self:WearFirst(size, room)
+		end
+		return self:SeatTwo(fs, high, low, upper, lower)
+	end
+	self:DropSurname()
+	self:LetterName(points)
+	-- The size was worked out from one measured at another size.
+	while points > Ink.LEAST and name:GetUnboundedStringWidth() > room do
+		points = points - 1
+		self:LetterName(points)
+	end
+	self:SeatOne()
+end
+
+-- Writes both parts of a secret name if the group shows surnames. Texts.WriteName has written the first name.
+function Plate:WriteSecret()
+	local name, group = self.texts.name, P.group
+	self.vote, name.wornForm = nil, nil
+	self:DropSurname()
+	self:LetterName(group.upper or group.points)
+	self:SeatOne()
+	if group.form == 4 then return end
+	local given, last = UnitName(self.unit)
+	if not Secret(last) and (last == nil or last == "") then return end
+	if group.form == 2 then
+		local high, low = self:TwoLines(group.upper, group.lower)
+		if not high then return end
+		local fs = self:Below()
+		Texts.SayFormatted(fs, "%s", last)
+		return self:SeatTwo(fs, high, low, group.upper, group.lower)
+	end
+	Texts.SayFormatted(name, "%s" .. Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR .. "%s", given, last)
+end
+
+-- P.Pick for the name on its bar. The outcome is kept for the range of rooms in which it is the same.
+function Plate:PickName(size, room, only)
+	local name = self.texts.name
+	local whole = name.shyWhole
+	if name.fitOf == whole and name.fitWith == name.shyShort and name.pickSize == size and name.shySaid == name.fitTo
+		and room >= name.fitLeast and room < name.fitBelow then
+		return
+	end
+	local _, from, below = P.Pick(name, size, room, P.SMALL, P.SMALL, self:Letterer(), self.lettered, only)
+	name.fitOf, name.fitWith, name.fitTo, name.fitLeast, name.fitBelow = whole, name.shyShort, name.shySaid, from, below
+	name.pickSize = size
+	local _, second = self:Lifts()
+	if self.layout.cell or second then self:SeatName() end   -- another size has its capitals elsewhere
+end
+
+function Plate:Letterer()
+	local name = self.texts.name
+	local letter = name.pickLetter
+	if not letter then
+		letter = function(points) self:LetterName(points) end
+		name.pickLetter = letter
+	end
+	return letter
+end
+
+-- Fits a name of a group's cell to its room. A raid's cell has the first name alone, at the size that fits. A party's
+-- follows P.Agree.
+function Plate:FitCell()
+	local name, group = self.texts.name, P.group
+	local room, under = self:NameRoom()
+	if not room then return end
+	local party = self.layout.first == true
+	if not name.shyWhole then return self:LetterName(party and (group.upper or group.points) or nil) end
+	local size = self.layout.texts.name.size + P.NameBoost()
+	if party and name.shyLast then
+		if self:Vote(size, self:Letterer()) then P.Agree() end
+		if self.vote then self:WearName(size, room, under) end
+		return
+	end
+	if self.vote then
+		self.vote = nil
+		P.Agree()
+	end
+	if name.shyBelow then self:DropSurname() end
+	-- SeatOne puts the role icon elsewhere while the group's names have two lines.
+	local worn = party and group.form == 2 and 0 or nil
+	if name.wornForm ~= worn then
+		name.wornForm, name.fitOf = worn, nil
+		self:SeatOne()
+	end
+	self:PickName(party and math.min(size, group.upper or group.points or size) or size, room)
 end
 
 function Plate:UpdateRole()
@@ -3222,10 +3798,11 @@ function Plate:Sample(s)
 	end
 	self.tank = cell and s.role == "TANK" or nil
 	local short, mode = self:Says()
-	Texts.WriteSample(self.texts.name, self.healthSegs, s, self.layout.nameLimit, short, mode, cell, self.layout.brief and P.BRIEF or nil)
-	self:CutName()
+	Texts.WriteSample(self.texts.name, self.healthSegs, s, not self.layout.first and self.layout.nameLimit or nil, short, mode, cell,
+		self.layout.brief and P.BRIEF or nil)
+	if self.layout.first then self:FitCell() end
 	if self.layout.short and self.hoveredBar == "power" and ns.T.db.powerHover ~= "off" and not s.dead then
-		Texts.WriteSamplePower(self.healthSegs, s, ns.T.db.powerHover)
+		Texts.WriteSamplePower(self.healthSegs, s, self:Shorter(ns.T.db.powerHover))
 	end
 	-- Hurt-only health text, as in Plate:HurtOnly. Hovering reveals it.
 	local hovered = (self:HealthHovered() and (self.layout.short and ns.T.db.cell.hover ~= "off" or ns.T.db.healthHover ~= "off"))

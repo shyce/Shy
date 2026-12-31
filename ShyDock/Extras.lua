@@ -76,7 +76,10 @@ end
 -- Where the leave button goes when none of our layouts is in use: above bar 2's ninth button, in the pet bar's row. The
 -- pet bar ends before it and the cast bar starts after it. The right half isn't free on narrow screens, where the damage
 -- meter reaches over the bars. On the game's presets the spot is the same whether bar 2 is on or off.
-local ABOVE = 9
+-- ShyBars moves the pet bar to the right on screens where the chat would cover it. The leave button is then right after
+-- the pet bar, or right of the cooldown manager if there isn't room for it between them. PET: the width of the pet bar's
+-- ten buttons. PLATE: half the width of the cooldown manager, which is in the middle of the screen.
+local ABOVE, PET, PLATE = 9, 318, 120
 local TRACKS = { "MainStatusTrackingBarContainer", "SecondaryStatusTrackingBarContainer" }
 local place = {}
 -- Returns the spot measured as Exit wants it, false if a position is secret, or nil if there's no main bar to go by or
@@ -105,7 +108,15 @@ local function Beside()
 	end
 	local y = row + gap
 	if y + size > UIParent:GetHeight() then return nil end
-	local x = first + ACTION_BAR_2_BOTTOM_BAR_OFFSET_X + (ABOVE - 1) * (second - first) - UIParent:GetWidth() / 2
+	local x = first + ACTION_BAR_2_BOTTOM_BAR_OFFSET_X + (ABOVE - 1) * (second - first)
+	local bars = Shy.addons.Bars
+	local pet = bars and bars.StanceStart and bars:StanceStart()
+	local middle = UIParent:GetWidth() / 2
+	if pet then
+		x = math.max(x, pet + PET + gap)
+		if x + size + gap > middle - PLATE then x = math.max(x, middle + PLATE + gap) end
+	end
+	x = x - middle
 	place[1], place[2], place[3], place[4] = x, y, x + size, y + size
 	return place
 end

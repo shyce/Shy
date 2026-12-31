@@ -2189,7 +2189,13 @@ local function NativeMark(f, lit, down, primary)
 	end
 	parts.exit:Hide()
 	parts.exitLit:Hide()
-	if not NativeCaps(f) then return end
+	if not NativeCaps(f) then
+		-- No size yet, so nothing is drawn. NativeSized draws this state once it has one.
+		parts.waits, parts.waitLit, parts.waitDown, parts.waitPrimary = true, lit, down, primary
+		parts.glow:Hide()
+		return
+	end
+	parts.waits = nil
 	-- A toggle that's off uses the disabled art.
 	local s = f.shyPress
 	local idle = s and s.toggle and not s.on and not down
@@ -2218,6 +2224,11 @@ local function NativeMark(f, lit, down, primary)
 	parts.glow:SetShown(glow > 0)
 	if parts.glow:GetAlpha() ~= glow and glow > 0 then parts.glow:SetAlpha(glow) end
 end
+-- OnSizeChanged.
+local function NativeSized(f)
+	local parts = f[field]
+	if NativeCaps(f) and parts.waits then NativeMark(f, parts.waitLit, parts.waitDown, parts.waitPrimary) end
+end
 return { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true, inks = inks,
 	-- Repaints it at rest, for a change that isn't the mouse's: a maximize button that becomes a restore one.
 	again = function(f)
@@ -2243,7 +2254,7 @@ return { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true, inks = inks,
 		f[field] = parts
 		if f.HasScript and f:HasScript("OnSizeChanged") and not (InCombatLockdown() and f:IsProtected())
 			and not (Shy.IsScriptless and Shy.IsScriptless(f)) then
-			f:HookScript("OnSizeChanged", NativeCaps)
+			f:HookScript("OnSizeChanged", NativeSized)
 		end
 		local all = { glow, exit, exitLit }
 		for _, t in ipairs(slices) do all[#all + 1] = t end

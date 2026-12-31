@@ -15,6 +15,8 @@ local STEP_NAMES = { "One bar", "Two bars", "Three bars", "Every bar" }
 local ROWS = { { value = 1, text = "One" }, { value = 2, text = "Two" }, { value = 3, text = "Three" } }
 local SIDES = { { value = "none", text = "None" }, { value = "left", text = "Left" }, { value = "right", text = "Right" },
 	{ value = "both", text = "Both" } }
+local PIECES = { { value = "together", text = "Together" }, { value = "separate", text = "Separate" } }
+local ORDERS = { { value = "cooldowns", text = "Cooldowns" }, { value = "utility", text = "Utility" } }
 
 -- The `apply` of a setting that Edit Mode also shows as an on/off box. `id` is the piece's HUD id.
 local function Switched(id)
@@ -37,6 +39,16 @@ end
 local function Plate()
 	if L.Plated() then return true end
 	return false, "Use our cooldown manager to change this."
+end
+-- See-through has nothing to show without the cooldown manager's background.
+local function Backed()
+	if L.Plated() and not T.db.cockpitPlate then return false, "Turn on Background first." end
+	return Plate()
+end
+-- The order of the cooldown rows needs both of them.
+local function BothRows()
+	if L.Plated() and not (T.db.cooldowns and T.db.utility) then return false, "Turn on Cooldowns and Utility first." end
+	return Plate()
 end
 -- Can the housing be drawn? The same test as ns.Housed.
 local function Framed()
@@ -173,7 +185,7 @@ local function SwitchRows()
 		afterFight:RegisterEvent("PLAYER_REGEN_ENABLED")
 		return
 	end
-	-- Switch doesn't touch a layout you've changed by hand, so save the rows into that one ourselves, with a reload.
+	-- Preview.Switch doesn't write to a layout you've changed by hand, so save the rows into that one here.
 	local byHand = L.IsActive() and L.Custom()
 	ns.Preview.Switch()
 	if byHand then L.CooldownsInCombat() end
@@ -280,7 +292,7 @@ T:Settings({
 	{ key = "menuDrawer", label = "Menu in a drawer", sub = true, enabled = Arranged, words = "micro menu bags tray pull",
 		piece = "shydock-menu",
 		apply = Switched("shydock-menu"),
-		desc = "The micro menu and bags tuck away under the guide. Click the handle to open them." },
+		desc = "The micro menu and bags tuck away under your quests. Click the handle to open them." },
 	SideBar("left", "Left side bar"),
 	SideBar("right", "Right side bar"),
 	SideBars,
@@ -291,17 +303,27 @@ T:Settings({
 	Row("utility", "Utility", "Your smaller cooldowns, in the bottom row.", "utility tiles"),
 	Row("trackedBuffs", "Tracked buffs", "Buffs you track, as icons on the cooldown manager.", "buff icons"),
 	Row("trackedBars", "Tracked bars", "Buffs you track, as bars with their time left.", "bars timers"),
-	{ key = "display", piece = { "shydock-cockpit", "shydock-shell" }, label = "Health and power", words = "personal resource display mana energy rage bars under character",
+	{ key = "display", label = "Health and power", words = "personal resource display mana energy rage bars under character",
 		apply = SwitchRows,
 		desc = "Your health and power show in the cooldown manager too, just under your character." },
-	{ note = "To move one piece at a time, take the cooldown manager apart below." },
-	{ key = "cockpitFollow", piece = { "shydock-cockpit", "shydock-shell" }, label = "See-through", enabled = Plate, words = "opacity transparent solid background",
+	{ id = "pieces", piece = "shydock-cockpit", label = "Pieces", items = PIECES, default = "together", enabled = Plate,
+		words = "take apart separate loose handle move one own free",
+		get = function() return ns.Pieces.Way() end,
+		set = function(v)
+			if Calm() then ns.Pieces.SetWay(v) end
+		end,
+		desc = "Separate leaves every piece where it is, and you can move each one in Edit Mode. Together puts them back." },
+	{ key = "rowOrder", piece = "shydock-cockpit", label = "Top row", items = ORDERS, enabled = BothRows, words = "order swap cooldowns utility rows",
+		desc = "Which cooldowns go on top. The others go in the bottom row." },
+	{ key = "cockpitPlate", piece = "shydock-cockpit", label = "Background", enabled = Plate, words = "plate panel backdrop behind frame border",
+		desc = "The panel behind your health, power, cast bar and tracked bars. With this off, only the pieces show." },
+	{ key = "cockpitFollow", piece = "shydock-cockpit", label = "See-through", enabled = Backed, words = "opacity transparent solid background",
 		desc = "The cooldown manager is as see-through as the Background you set in Theme. With this off, it's solid." },
 	-- Reads as off while the layout in use was saved without it. Turning it on then saves it.
-	{ key = "cooldownsInCombat", piece = { "shydock-cockpit", "shydock-shell" }, label = "Cooldowns in combat only", enabled = Fighting, words = "hide out of combat essential utility fight",
+	{ key = "cooldownsInCombat", piece = "shydock-cockpit", label = "Cooldowns in combat only", enabled = Fighting, words = "hide out of combat essential utility fight",
 		get = function() return T.db.cooldownsInCombat and not L.CooldownsWaiting() end,
 		apply = function() L.CooldownsInCombat() end,
-		desc = "Your cooldowns show only in a fight, and tracked buffs stay up. You'll be asked to reload." },
+		desc = "Your cooldowns show only in a fight, and tracked buffs stay up." },
 	{ key = "swing", label = "Swing timer", enabled = Swinging, words = "weapon speed auto attack next swing", apply = Switched("shydock-swing"),
 		preset = { all = true },
 		desc = "A bar for each weapon takes your cast bar's spot while you swing. With this off, you get the game's swing timer if it's on." },
@@ -313,13 +335,6 @@ T:Settings({
 	{ key = "blades", label = "Combo points on it", needs = "Rogue", enabled = Arranged, words = "blades rogue",
 		shown = function() return UnitClassBase("player") == "ROGUE" and Shy.HUD.Find("shyrogue-combo") ~= nil end,
 		desc = "Your combo points sit in the cooldown manager's top edge and move with it. With this off, they move separately." },
-	{ id = "apart", label = "Pieces", button = "Take apart", enabled = Plate, words = "loose socket handle separate",
-		run = function()
-			if not Calm() then return end
-			Shy.Hub.Close()
-			ns.Pieces.Enter()
-		end,
-		desc = "Opens Edit Mode with a handle on every piece. Drag one out, or drop it back in its place." },
 	{ id = "center", label = "Place", button = "Center", enabled = Moved, words = "middle reset position",
 		run = function()
 			if Calm() then ns.Move.Reset() end

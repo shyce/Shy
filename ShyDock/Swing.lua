@@ -672,7 +672,7 @@ local function Sync()
 		Switch()
 		Native()
 	end
-	local now = mineNow and (ns.Cockpit.rect ~= nil or ns.char.loose.swing == true) or false
+	local now = mineNow and (ns.Cockpit.rect ~= nil or ns.char.loose.swing ~= nil) or false
 	if now ~= up then
 		up = now
 		for _, event in ipairs(EVENTS) do

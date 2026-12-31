@@ -458,6 +458,7 @@ local function Build()
 	wallet.shyHeadPiece = true
 	DrawWallet()
 	ahead = Shy.Driver(CreateFrame("Frame", nil, box), "auction: pages ahead asked", Ahead)
+	if Shy.Work then Shy.Work.Driver("ahead", ahead, "auction pages") end
 	box:HookScript("OnHide", function()
 		for _, def in ipairs(pages) do
 			if def.fill then def.fill:Stop() end

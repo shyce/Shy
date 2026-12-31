@@ -420,7 +420,13 @@ if Raid then
 	Add({ key = "raid.on", label = "Raid frames", words = "raid group cells 40 forty healer grid",
 		preset = { all = "ours", default = "game" },
 		items = { { value = "game", text = "The game's" }, { value = "ours", text = "Ours" } },
-		desc = "Ours sit where the game's raid frames were and match your theme. The game's hide while ours are on." })
+		desc = function()
+			local dock = Shy.addons.Dock
+			if not Ours() and dock and dock.GameRaidFits and not dock:GameRaidFits() then
+				return "The game's frames can cover your chat in a raid of 40. Ours fit this screen."
+			end
+			return "Ours sit where the game's raid frames were and match your theme. The game's hide while ours are on."
+		end })
 	Add({ id = "arrangement", label = "Arrangements", button = "Pick", shown = Ours,
 		words = "preset ready made healer tank damage compact layout",
 		says = function()
@@ -440,10 +446,10 @@ if Raid then
 		desc = "How many frames go in each line when your raid is sorted tanks first or by class." })
 	Add({ id = "raid.width", label = "Cell width", min = RAID.least[1], max = RAID.most[1], step = 1, settle = true, shown = Ours,
 		get = wide.get, set = wide.set, default = wide.default, words = "size wide wider narrow raid",
-		desc = "How wide each raid member's frame is. In Edit Mode you can drag the raid's edge too." })
+		desc = "The widest each raid member's frame gets. A full raid may get narrower ones, so it stays clear of the rest." })
 	Add({ id = "raid.height", label = "Cell height", min = RAID.least[2], max = RAID.most[2], step = 1, settle = true, shown = Ours,
 		get = tall.get, set = tall.set, default = tall.default, words = "size tall taller short raid",
-		desc = "How tall each raid member's frame is." })
+		desc = "The tallest each raid member's frame gets. A full raid may get shorter ones." })
 	Add({ key = "raid.pets", piece = "shyframes-raid", label = "Raid pets", shown = Ours, words = "hunter warlock pet",
 		desc = "Pets show in a line of small frames under the raid." })
 	Add({ id = "raid.test", label = "Test raid", items = sizes, shown = Ours, words = "sample preview 5 10 20 25 40",

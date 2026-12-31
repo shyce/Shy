@@ -76,9 +76,6 @@ function Cast.Build(plate)
 	row:Hide()
 
 	local icon = CreateFrame("Frame", nil, row)
-	icon.line = icon:CreateTexture(nil, "BACKGROUND")
-	icon.line:SetAllPoints()
-	Theme.Paint(icon.line, UI.colors.pressed, 1)
 	icon.art = icon:CreateTexture(nil, "ARTWORK")
 
 	local bar = ns.Plate.Bar(row)
@@ -210,8 +207,9 @@ local function Ready(bar, alpha, locked)
 	for _, line in ipairs(bar.frame) do line:SetVertexColor(ink[1], ink[2], ink[3]) end
 end
 
--- Puts the gloss and metal rim (UI.CastCoat) on the keel's row. `now` makes them brighter, for a cast you can
--- interrupt. They're hidden while `locked` is true (can be secret), because the stone bar is over them.
+-- Puts the gloss (UI.CastCoat) on the keel's row, and the metal rim while `now` is true, for a cast you can interrupt.
+-- The keel is the frame of the bar and the icon otherwise. Hidden while `locked` is true (can be secret), because the
+-- stone bar is over it.
 local function Coat(plate, now, locked)
 	local bar = plate.cast
 	local coat = bar.coat
@@ -220,12 +218,12 @@ local function Coat(plate, now, locked)
 		return
 	end
 	if not coat then
-		coat = UI.CastCoat(bar)
+		coat = UI.CastCoat(bar, true)
 		bar.coat = coat
 		PixelUtil.SetRoundLayoutToNearestPixelRecursively(coat, true)
 	end
 	if not coat:IsShown() then coat:Show() end
-	coat:Lay(bar.high / UI.GUARD.TALL, bar.iconShown and plate.castIcon, plate:Pixel())
+	coat:Lay(bar.high / UI.GUARD.TALL, false, plate:Pixel())
 	coat:Paint(now and UI.CastStop().line or nil)
 	if Secret(locked) then coat:SetAlphaFromBoolean(locked, 0, 1) else coat:SetAlpha(locked and 0 or 1) end
 end
@@ -332,7 +330,8 @@ local function Icon(plate)
 		return
 	end
 	local inset = bar.inset
-	bar:SetPoint("TOPLEFT", bar.row, "TOPLEFT", shown and 2 * inset + bar.high or inset, -inset)
+	-- One pixel between the icon and the bar.
+	bar:SetPoint("TOPLEFT", bar.row, "TOPLEFT", inset + (shown and bar.high + L.Px(1, bar.laidPer) or 0), -inset)
 	bar:SetPoint("BOTTOMRIGHT", bar.row, "BOTTOMRIGHT", -inset, inset)
 end
 
@@ -608,7 +607,6 @@ local function Lay(plate)
 		Cast.Place(plate)
 		icon:SetSize(own.icon, own.icon)
 		icon:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -own.bar)
-		icon.line:Hide()
 		icon.art:SetAllPoints()
 		icon.art:SetTexCoord(0, 1, 0, 1)
 		Own(plate)
@@ -617,15 +615,12 @@ local function Lay(plate)
 		-- Whole pixels, so the edges are equally thick all round. `high` is the bar's height, and the square icon's.
 		bar.inset = L.Px(L.INSET, per)
 		bar.high = plate.castTall - 2 * bar.inset
-		local line = L.Px(1, per)
 		row:SetPoint("BOTTOMLEFT", plate.keel, "BOTTOMLEFT", 0, plate.footTall)
 		row:SetPoint("BOTTOMRIGHT", plate.keel, "BOTTOMRIGHT", 0, plate.footTall)
 		row:SetHeight(plate.castTall)
 		icon:SetSize(bar.high, bar.high)
 		icon:SetPoint("TOPLEFT", bar.inset, -bar.inset)
-		icon.line:Show()
-		icon.art:SetPoint("TOPLEFT", line, -line)
-		icon.art:SetPoint("BOTTOMRIGHT", -line, line)
+		icon.art:SetAllPoints()
 		icon.art:SetTexCoord(unpack(UI.ICON_TRIM))
 		Disown(plate)
 	end

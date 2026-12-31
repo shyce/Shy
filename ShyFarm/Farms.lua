@@ -700,6 +700,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 	if Over() then return end
 	Settle()
 end))
+if Shy.Work then Shy.Work.Frame("scan", driver, "farms") end
 
 -- Everything a ranking depends on. While it's the same (Holds), the last ranking is reused.
 local MOVED = 100           -- yards you can move and still reuse it

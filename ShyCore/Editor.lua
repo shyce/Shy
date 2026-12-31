@@ -585,7 +585,8 @@ function E.Own() return own end
 
 -- Counts the changed pieces on every layout of this visit, the game's frames with a position to save, and the changed
 -- keepers.
-local counted = {}   -- pieces of the active layout that are already counted, so a game frame isn't counted twice
+-- Pieces of the active layout that are already counted, so a game frame or a keeper with a piece's id isn't counted twice.
+local counted = {}
 function E.Waiting()
 	if not editing then return 0 end
 	local n = 0
@@ -602,7 +603,10 @@ function E.Waiting()
 			end
 			for id, saved in pairs(kept) do
 				local box = HUD.Find(id)
-				if now[id] == nil and Entry(saved) and not (box and box.window) then n = n + 1 end
+				if now[id] == nil and Entry(saved) and not (box and box.window) then
+					n = n + 1
+					if now == core.db.hud then counted[id] = true end
+				end
 			end
 		end
 	end
@@ -612,7 +616,14 @@ function E.Waiting()
 		end
 	end
 	for id, keeper in pairs(Keepers()) do
-		if keeps[id] ~= nil and not Same(keeper.take(), keeps[id]) then n = n + 1 end
+		if counted[id] and keeper.like then counted[keeper.like] = true end
+	end
+	for id, keeper in pairs(Keepers()) do
+		local like = keeper.like
+		if keeps[id] ~= nil and not counted[id] and not (like and counted[like]) and not Same(keeper.take(), keeps[id]) then
+			n = n + 1
+			if like then counted[like] = true end
+		end
 	end
 	return n
 end

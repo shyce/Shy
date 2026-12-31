@@ -77,6 +77,11 @@ local function Show(mark, came)
 	mark.band:SetWidth(mark.text:GetStringWidth() + 4)
 end
 
+local function Dim(mark, alpha)
+	mark.band:SetAlpha(alpha)
+	mark.text:SetAlpha(alpha)
+end
+
 Marks.Register({
 	id = "came", channel = "top", with = "new",
 	test = function(item)
@@ -87,6 +92,7 @@ Marks.Register({
 	end,
 	make = Make,
 	show = Show,
+	dim = Dim,
 })
 
 ns.Search.Register({ word = "new", help = "picked up since you last looked in your bags", test = New })

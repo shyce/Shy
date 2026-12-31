@@ -95,7 +95,7 @@ local JOBS = {
 	{ name = "Demonic", key = "BUTTON5", asdf = "BUTTON5", stay = true, what = "Demonic Sacrifice. Trades your demon for its buff",
 		SHOW, "/cast {18788}", by = { aff = false, destro = HELLFIRE, demopvp = false } },
 	{ name = "Wall", role = "wall", key = "4", asdf = "4", spare = "MULTIACTIONBAR4BUTTON4", what = "Your Voidwalker's Sacrifice shield while it's out, otherwise Shadow Ward",
-		SHOW, "/cast [pet:Voidwalker] {7812}; {6229}" },
+		SHOW, "/cast [pet:Voidwalker] {7812}; [known:{6229}] {6229}; {7812}" },
 	{ name = "Soulstone", key = "5", asdf = "5", spare = "MULTIACTIONBAR4BUTTON5", what = "Your soulstone, on a friend or you. Makes one when you have none",
 		supply = { "soulstone" }, friend = true, "/cast {693}" },
 	{ name = "Summon", key = "3", asdf = "3", stay = true, what = "Summon Felhunter, with Fel Domination when you have it. Succubus until 30",

@@ -907,6 +907,16 @@ local glideDeep, glideSpell, glideSet = 0, nil, nil
 -- Whether you can walk on water now, so a route may cross a lake at running speed.
 local waterOn, waterSpell, waterSet = false, nil, nil
 local WATER = 4.7222 / 7       -- swimming speed over running speed: turns a swum link's ticks into walked ones
+-- Ghosts take no fall damage, so they can take every drop that doesn't need steering. More yards than any in the data.
+Tier.GHOST_FALL = 512
+-- The ticks a ghost needs for a drop between two nodes. The ticks in the data are for slowed falls. A ghost falls at
+-- full speed (19.3 yards a second squared), but never counts as faster than running the same distance, because Guess
+-- must stay the lowest possible cost.
+function Tier.GhostTicks(from, to, depth)
+	local _, row, col = Tier.Node(from)
+	local _, toRow, toCol = Tier.Node(to)
+	return max(ceil(sqrt(2 * depth / 19.3) * 4), ceil(sqrt((row - toRow) ^ 2 + (col - toCol) ^ 2) * PACE))
+end
 
 -- Whether you can cast a spell now: you know it, have the reagent or don't need it, and it's off cooldown.
 -- `cooldown` is the one in the data. In combat the game can keep a cooldown secret, so use what it does say, or
@@ -1580,7 +1590,7 @@ local function Step(search, nodes, till)
 						end
 						if gone then
 							local next = falls[index]
-							local reached = sofar + falls[index + 2]
+							local reached = sofar + (search.ghost and Tier.GhostTicks(next, node, depth) or falls[index + 2])
 							local had = CostAt(search, next)
 							if not had or reached < floor(had / KEPT) then
 								SetCost(search, next, reached * KEPT + FALL * 2)
@@ -1824,7 +1834,7 @@ local function Begin(data, key, goals, lead, level, world, on, up, free)
 	local chunks, heap, via, steered = Tier.Lend()
 	local search = { data = data, key = key, chunks = chunks, heap = heap, goalAt = {}, sure = { n = 0 }, looked = 0, spent = 0, asked = GetTime(),
 		toRow = -1, toCol = -1, lifts = data.liftsAt, via = via, fall = fallDeep, glide = glideDeep, steered = steered, water = waterOn, level = level,
-		noted = Tier.mayFall == true }
+		noted = Tier.mayFall == true, ghost = Tier.dead == true }
 	local kept = Tier.Kept()
 	local shipped = Tier.RoadsOf(world, data)
 	local roads = kept and shipped
@@ -1842,7 +1852,7 @@ local function Begin(data, key, goals, lead, level, world, on, up, free)
 	end
 	-- For Tier.Guarded. dangerFloor is the worst danger any goal is in. Ghosts have nothing to fear.
 	if side and not Tier.dead then
-		local mine = UnitLevel("player") or 1
+		local mine = Tier.Level() or 1
 		free = free or Tier.Free(data, goals)
 		search.danger, search.dangerRoads, search.calm = side, shipped, free
 		search.weigh, search.heavy, search.shun = mine + Tier.WEIGH_ABOVE, mine + Tier.HEAVY_ABOVE, mine + Tier.SHUN_ABOVE
@@ -2617,6 +2627,21 @@ function Tier.GoOn(fn)
 	Tier.goOn[fn] = true
 	driver:Show()
 end
+-- Whether there's unfinished work. The driver hides once there's none.
+function Tier.Working() return driver:IsShown() end
+-- Runs fn with separate lists of asks and waiters, so it neither uses nor changes the answers others get.
+--   own   { asks, waiting, level }. level: answer as if the player had this level. nil: the real one.
+function Tier.Apart(own, fn, ...)
+	local asks, waiting, oldest, level = Tier.asks, Tier.waiting, Tier.oldest, Tier.levelAs
+	Tier.asks, Tier.waiting, Tier.oldest, Tier.levelAs = own.asks, own.waiting, own.oldest or 0, own.level
+	local ok, a, b, c = pcall(fn, ...)
+	own.oldest = Tier.oldest
+	Tier.asks, Tier.waiting, Tier.oldest, Tier.levelAs = asks, waiting, oldest, level
+	-- T.Work hides the driver when these lists are empty, but the others may not be.
+	if asks.queued > 0 or next(waiting) ~= nil then driver:Show() end
+	if not ok then error(a, 0) end
+	return a, b, c
+end
 -- Runs a close-up search for up to `ms`, and takes it off the list once it's over or replaced.
 function Tier.CloseWork(job, ms)
 	if job.search.job == job and not job.found and not job.done then
@@ -3265,9 +3290,11 @@ local BIT = { 1, 2, 4, 8, 16, 32, 64, 128 }
 Tier.ROAD_OFF = 2.5
 Tier.ROAD_ABOVE = 6
 Tier.ROAD_NEAR = 5
+-- Your level, or in Tier.Apart the one a plan is for.
+function Tier.Level() return Tier.levelAs or UnitLevel("player") end
 -- Returns the mob level that counts as dangerous in a mode. At least 1, because 0 means no mobs.
 function Tier.Danger(mode)
-	return max(1, (UnitLevel("player") or 1) + (mode == "high" and Tier.ROAD_ABOVE or -Tier.ROAD_NEAR))
+	return max(1, (Tier.Level() or 1) + (mode == "high" and Tier.ROAD_ABOVE or -Tier.ROAD_NEAR))
 end
 Tier.ROAD_FREE = 250           -- the same as Close.GOAL
 Tier.ROAD_LEAST = 4            -- a node needs this many road cells, of its 64, to count as on a road
@@ -3480,7 +3507,7 @@ function T.Danger(world, north, west)
 	local lives = roads and roads.levels and roads.levels[UnitFactionGroup("player") or ""]
 	if not (lives and north and west) then return nil end
 	local level = Tier.Around.Level(roads, lives, north, west)
-	local over = level - (UnitLevel("player") or 1)
+	local over = level - (Tier.Level() or 1)
 	if level == 0 or over < Tier.WEIGH_ABOVE then return level, false end
 	return level, over >= Tier.SHUN_ABOVE and "shunned" or over >= Tier.HEAVY_ABOVE and "heavy" or "weighed"
 end
@@ -3705,7 +3732,7 @@ end
 function Tier.Kept()
 	if Tier.dead then return false, 0 end
 	local mode = T.Paths()
-	local level = (UnitLevel("player") or 0) * 4
+	local level = (Tier.Level() or 0) * 4
 	if mode == "never" then return false, level end
 	if mode == "always" then return "always", 1 + level end
 	return mode, (mode == "high" and 3 or 2) + level
@@ -7390,8 +7417,8 @@ Shy.Entered(arrivals)
 arrivals:SetScript("OnEvent", function() Shy.AfterLoading(LoadGround) end)
 
 -- Updates what you can do now to drop off cliffs or cross water (see "Slowed falls"), and sends SHY_TERRAIN "moves" if
--- it changed. Runs whenever a spell, reagent or cooldown may have changed. Ghosts walk on water and ignore roads,
--- because nothing attacks them.
+-- it changed. Runs whenever a spell, reagent or cooldown may have changed, and when you die or come back. Ghosts walk on
+-- water, take no fall damage, and ignore roads and danger, because nothing attacks them.
 local function Moves()
 	Tier.wake = nil
 	local deep, by, glide, glider = FallDeep()
@@ -7403,7 +7430,11 @@ local function Moves()
 	end
 	local water, on = WaterWalk()
 	local dead = UnitIsDeadOrGhost("player") == true
-	if dead then water, on = true, nil end
+	if dead then
+		water, on = true, nil
+		deep, by, glide, glider = Tier.GHOST_FALL, nil, 0, nil
+		Tier.mayFall = true
+	end
 	fallSpell, glideSpell, waterSpell = by, glider, on
 	if deep ~= fallDeep or glide ~= glideDeep or water ~= waterOn or dead ~= (Tier.dead == true) then
 		fallDeep, glideDeep, waterOn, Tier.dead = deep, glide, water, dead
@@ -7448,6 +7479,11 @@ moves:SetScript("OnEvent", function(_, event, spell, base)
 		return
 	end
 	Moves()
+	-- UnitIsDeadOrGhost can still give the old answer during these events, and is briefly false when you release.
+	if event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+		C_Timer.After(0.5, Moves)
+		C_Timer.After(2, Moves)
+	end
 	if (event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_LEVEL_UP") and Tier.Doorways(true) then Tier.News("moves") end
 end)
 Shy:On("SHY_SPELLS", function() Moves() end)
@@ -7528,7 +7564,9 @@ Tier.Look = Shy.Clocked("ground: which floor you stand on", function()
 	if T.asleep or next(T.data.floors) == nil then return end
 	local now = GetTime()
 	Tier.lookedAt = now
-	if UnitOnTaxi("player") or UnitIsDeadOrGhost("player") then
+	local dead = UnitIsDeadOrGhost("player") == true
+	if dead ~= (Tier.dead == true) then Moves() end
+	if UnitOnTaxi("player") or dead then
 		if not UnitOnTaxi("player") and rider.floor then Tier.Keep() end
 		rider.floor = nil
 		Tier.flying = UnitOnTaxi("player") or nil

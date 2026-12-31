@@ -85,6 +85,15 @@ end
 local AHEAD = { now = 2, turn = 2 }   -- ms spent making caps: when a board is made, then per frame
 local spare, apart = {}, CreateFrame("Frame")   -- spare[cap width] = { cap, ... }. apart is their hidden parent.
 apart:Hide()
+-- For Theme.ShadeOn: a shadow of 1 unit at any text strength. The theme's shadow goes up to 2 units. Under a name this small on
+-- a light key, it looks like a second copy of the name.
+local function NameShade(fs)
+	local r, g, b = fs:GetTextColor()
+	local p = C.panel
+	if Theme.Lc(r, g, b, p[1], p[2], p[3]) < 0 then return 1, -1, 0, 0, 0, 1 end   -- light text
+	return 1, -1, 1, 1, 1, 0.5
+end
+
 local function SlotOf(size) return Shy.Slot.SIZES[size >= 40 and "compact" or "small"] end
 local function MakeCap(parent, slot, size)
 	local cap = CreateFrame("Button", nil, parent)
@@ -105,6 +114,7 @@ local function MakeCap(parent, slot, size)
 	cap.name:SetPoint("BOTTOM", 0, 3)
 	cap.name:SetJustifyH("CENTER")
 	cap.name:SetWordWrap(false)
+	Theme.ShadeOn(cap.name, NameShade)
 	-- Marks a key you use for something now that would change.
 	cap.mark = cap:CreateTexture(nil, "OVERLAY")
 	cap.mark:SetSize(VIEW.mark, VIEW.mark)

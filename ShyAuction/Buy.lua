@@ -2461,7 +2461,10 @@ end
 
 local drawnRows, compactRows
 local function FillBuyRow(row, i)
+	-- drawnRows can be state.rows, which Browse and Reset wipe before the next Draw. A scroll in between calls this with
+	-- the old row count, so there may be no entry. The next Lay fills the row.
 	local r = drawnRows[i]
+	if not r then return end
 	if row.Compact then row:Compact(compactRows) end
 	local chk = (not state.browsing and not state.savedOnly) and dealSnap.checked[r.item] or nil
 	local checkVer = chk and chk.ver or 0
@@ -2653,6 +2656,8 @@ local function Draw(_, width, height)
 			emptyText:SetText(ns.Waiting("browse") and "Asking the auction house..." or "Nothing matched your search.")
 		elseif state.dealKind ~= "all" then
 			emptyText:SetText("No deals in this category right now. Pick All or scan below.")
+		elseif ns.Scan.Wait() > 0 then   -- the server allows no new scan yet
+			emptyText:SetText("No deals under market right now.")
 		else
 			emptyText:SetText("Press Scan Prices below to find deals under market.")
 		end
@@ -2707,7 +2712,7 @@ end
 ns.AddPage({ key = "buy", label = "Buy", order = 1, Steps = Steps, Build = Build, Draw = Draw, First = First, Edge = Edge,
 	Reset = Reset })
 -- For tests.
-ns.BuyPage = { state = state, Parts = function() return list, card, search, filters, sortBtn, gearChip, savedChip, searchBtn end,
+ns.BuyPage = { state = state, Parts = function() return list, card, search, filters, sortBtn, gearChip, savedChip, searchBtn, emptyText end,
 	Dashboard = function() return cardWell and cardWell.brief, mid and mid.dealBar end,
 	Cats = function() return pad.catOrder, side and side.scroll end,
 	Browse = function() Browse() end, Pick = function(item, key) Pick(item, key, true) end, Find = FindItem }

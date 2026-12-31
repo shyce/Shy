@@ -369,7 +369,7 @@ function S.Add(lane, kind, grow, r, g, b, pattern, ...)
 	e.lane, e.def, e.kind, e.size, e.rest = lane, def, kind, size, rest
 	e.height = size * LINE * rest
 	e.r, e.g, e.b = r, g, b
-	e.y, e.ox, e.oy, e.fresh, e.settled, e.again, e.final = 0, 0, 0, true, false, nil, false
+	e.y, e.ox, e.oy, e.fresh, e.settled, e.again, e.final, e.guess = 0, 0, 0, true, false, nil, false, nil
 	e.pop, e.tau, e.hz = def.pop, def.tau, def.hz
 	e.flash, e.hot = def.flash, now
 	e.hold, e.shake, e.fadeIn, e.move, e.rows, e.bursts = 0, nil, nil, nil, nil, false
@@ -490,7 +490,8 @@ function S.Tail(e, r, g, b, pattern, ...)
 end
 
 -- Strikes the killing blow again: the newest number in the given lanes, if it only just landed.
--- It leaps, grows, flashes white and bursts, then stays longer. Returns it, or nil.
+-- It leaps, grows, flashes white and bursts, then stays longer. Returns it, or nil. A number with `guess` set by its owner
+-- may be another player's, so it's never the one.
 function S.Final(...)
 	if ns.T.db.motion == "calm" then return nil end
 	local now, e = GetTime(), nil
@@ -501,7 +502,7 @@ function S.Final(...)
 		for j = list and #list or 0, 1, -1 do
 			local one = list[j]
 			if now - one.born > KILL.within or one.final then break end
-			if one.kind ~= "word" then
+			if one.kind ~= "word" and not one.guess then
 				if not e or one.born > e.born then e = one end
 				break
 			end

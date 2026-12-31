@@ -342,12 +342,11 @@ local function GiveBack(box)
 	elseif not Same(box.defaultPoint, point) then HUD.SetHome(box, point) end
 end
 
--- Places a `piece` from HOMES. If you've taken the cooldown manager apart (Pieces.lua), you can move it separately.
+-- Places a `piece` from HOMES.
 local function Piece(box, def, now)
 	local point, screenPoint, x, y, scale = def.at(nil, now)
 	if not point then return GiveBack(box) end
-	local apart = ns.Pieces ~= nil and ns.Pieces.Apart()
-	HUD.SetStill(box, not apart)   -- also forgets any saved position
+	HUD.SetStill(box, true)   -- also forgets any saved position
 	Home(box, scale, point, screenPoint, x, y)
 	HUD.SetDocked(box, true)
 end
@@ -465,10 +464,11 @@ end
 
 -- Returns `now` with the column lined up with the minimap's right edge. It's one shared table that reads the rest from
 -- `now` (rowsHeld.PANEL).
-local function OnPanel(now, left, right)
+-- wide: the column's width. nil: Console.DECK.
+local function OnPanel(now, left, right, wide)
 	local panel = rowsHeld.panel
 	rowsHeld.under = now
-	panel.map.width, panel.map.height = ns.Console.DECK, now.map.height
+	panel.map.width, panel.map.height = wide or ns.Console.DECK, now.map.height
 	panel.right = now.screen / 2 - (UIParent:GetWidth() - right)
 	return panel
 end
@@ -498,7 +498,8 @@ local function Rows(now, under)
 	local half, H = now.screen / 2, now.height
 	-- With the drawer closed, the box is only as tall as the pull.
 	local right, top = column.right, column.pull and column.pull[4] or column.tray[4]
-	local tall = (column.pull and now.tucked and not HUD.IsUnlocked()) and ns.Console.PULL or top - column.tray[2]
+	local opened = HUD.IsUnlocked() and ns.Drawers ~= nil and ns.Drawers.Out()   -- open in Edit Mode, but not pinned
+	local tall = (column.pull and now.tucked and not opened) and ns.Console.PULL or top - column.tray[2]
 	-- Setting a home while the menu is dragged makes it jump back. Its rows are anchored to it until you drop it.
 	local towing = HUD.IsDragging(menu) or (HUD.Riding and HUD.Riding(menu))
 	if not towing then
@@ -699,9 +700,9 @@ end
 
 -- Limits the deck's boxes that can lay themselves out shorter (box.room) to what's free in the column, so they never
 -- reach the menu or the threat meter under them. `tall` is the deck's room in UIParent units. nil lifts the limits, for
--- a deck you moved.
+-- a deck you moved. most: with written places, while the menu above is open, the height the deck has to stay in (box.room).
 local limited = setmetatable({}, { __mode = "k" })   -- boxes with a limit set here
-local function DeckRoom(boxes, tall)
+local function DeckRoom(boxes, tall, most, less)
 	for box in pairs(limited) do
 		local keep = false
 		for _, other in ipairs(tall and boxes or {}) do keep = keep or other == box end
@@ -712,7 +713,8 @@ local function DeckRoom(boxes, tall)
 	end
 	if not tall then return end
 	local base = ns.Deck.base
-	tall = tall - (base:GetHeight() + ns.Deck.Head(true)) * base:GetScale()
+	local head = (base:GetHeight() + ns.Deck.Head(true)) * base:GetScale()
+	tall, most = tall - head, most and most - head
 	for _, box in ipairs(boxes) do
 		if box.room then
 			local free = tall
@@ -721,7 +723,7 @@ local function DeckRoom(boxes, tall)
 			end
 			-- `arranged` keeps ShyDock's Meter.lua from setting another limit.
 			limited[box], box.arranged = true, true
-			box.room(math.max(0, free))
+			box.room(math.max(0, free), most and math.max(0, free + most - tall) or nil, most and less or nil)
 		end
 	end
 end
@@ -804,7 +806,7 @@ end
 -- Places a low map at g.low: bottom right, bottom middle or top left.
 -- ShySkin may flip the map's header to its bottom there, which moves the panel inside the cluster. We can't know by how
 -- much beforehand, so each pass measures how far off the panel is, corrects the home and runs again, up to MOST times.
---   BY, CORNER   the anchor point for each role.map, which is also the point the map resizes from
+--   BY, CORNER   the anchor point for each value of L.MapAt, which is also the point the map resizes from
 --   given        the home we set
 --   at, tries    the target of the corrections, and how many were made for it
 --   held         you're dragging the map
@@ -831,7 +833,7 @@ local function LowMap(now, g)
 	HUD.StandsUp(box, foot)
 	if (lowMap.held and HUD.InHand()) or Placed(box) then return end
 	lowMap.held = nil
-	local by = lowMap.BY[role and role.map] or lowMap.CORNER
+	local by = lowMap.BY[ns.Layout.MapAt(now)] or lowMap.CORNER
 	HUD.HeldBy(box, by)
 	if lowMap.given and lowMap.given[1] ~= by then lowMap.given = nil end
 	-- Resizing the map changes its home (HUD.KeepHeld). Correct from that one.
@@ -902,11 +904,30 @@ end
 local TRACKER_MIN = 120
 local ZERO_REACH = { 0, 0, 0, 0 }
 
+-- With written places, the menu, the guide and the quest list share one column. What the open menu needs, the guide and
+-- the list make room for (pushed.Below, pushed.Above).
+--   LEAST    the least height of the objectives while the menu is open. On a short screen the guide leaves them no more
+--   CLOSED   the same while it's closed, in a set with the menu under the quests
+--   ROOM     the least height that a taller minimap, or info bars under it, leave the guide, the list and the menu
+--   below    whether the set has the menu under the quests
+--   by       how far the menu above the guide moves the guide's top down, in UIParent units (pushed.By)
+--   tall     with the menu under the quests: its height as it is now with the gap above it, in UIParent units
+--   listed   whether an objectives list was in the column at that pass
+--   stacked  the height of the info bars docked under the minimap at that pass. nil: the column isn't under the map
+-- by, tall and listed keep their values in combat, so the column only moves out of combat.
+local pushed = { LEAST = 40, CLOSED = 80, ROOM = 240, below = false, by = 0, tall = 0, listed = false }
+
+-- Arranges the column again when an objectives list came or went since the last pass.
+function pushed.Look()
+	if (pushed.below or pushed.by > 0) and A.written and pushed.Listed() ~= pushed.listed then A.Soon("objectives shown") end
+end
+
 -- Runs after the tracker's UpdateHeight. The game resets it to its Edit Mode height each time it's shown, and in
 -- ManageFramePositions, even in combat. This sets ours again.
 local function KeepRoom(frame)
 	local height = frame:GetHeight()
 	if not issecretvalue(height) then theirs = height end
+	pushed.Look()
 	if not room then return end
 	if Held(frame) then
 		waiting = true
@@ -915,8 +936,9 @@ local function KeepRoom(frame)
 	if math.abs(frame:GetHeight() - room) > ns.Console.HAIR then frame:SetHeight(room) end
 end
 
--- Places the game's tracker with its top at `y`, its right edge at `right`, and room down to `floor`.
-local function Tracker(right, y, floor)
+-- Places the game's tracker with its top at `y`, its right edge at `right`, and room down to `floor`. least: its least
+-- height, TRACKER_MIN if nil.
+local function Tracker(right, y, floor, least)
 	local tracker = HUD.Find(TRACKER)
 	if not tracker then
 		room = nil
@@ -945,7 +967,7 @@ local function Tracker(right, y, floor)
 	if Held(tracker) then return end
 	if not room then theirs = tracker:GetHeight() end
 	local reach = Shy.wings.tracker or ZERO_REACH
-	local height = math.max(TRACKER_MIN, y - floor - reach[2] - reach[4])
+	local height = math.max(least or TRACKER_MIN, y - floor - reach[2] - reach[4])
 	room = height
 	Clamp(tracker, false)
 	if math.abs(tracker:GetHeight() - height) > ns.Console.HAIR then tracker:SetHeight(height) end
@@ -1161,6 +1183,51 @@ local function Listed()
 	local frame = tracker and not Placed(tracker) and (tracker.foreign or tracker)
 	return (frame and frame:IsVisible()) or (list and list.room and list:IsShown() and not Placed(list)) or false
 end
+function pushed.Listed() return Listed() and true or false end
+
+-- Returns the top of the column, whose written one is `top`. Under the minimap it is GAP below the panel and the info bars
+-- docked to it. The panel's height depends on the border of the look and on the size you gave the map, so the plan's
+-- measured one counts.
+function pushed.Top(set, now, top)
+	pushed.stacked = nil
+	local map, panel, HAIR = set.map, now.low or now.map, ns.Console.HAIR
+	local box = MinimapCluster and HUD.Adopted(MinimapCluster)
+	if not (map and panel and box) or Placed(box) or panel.width == ns.Layout.MAP_UNREAD and panel.height == panel.width
+		or math.abs(map[3] - set.guide[3]) > HAIR or math.abs(map[2] - GAP - top) > HAIR then
+		return top
+	end
+	local tall = top - math.min(set.guide[2], set.menu[2])
+	pushed.stacked = HUD.Stacked(box, "BOTTOM")
+	return top - math.min(panel.height + pushed.stacked - map.h, math.max(0, tall - pushed.ROOM))
+end
+
+-- Returns how far the open menu moves the guide's top down from `top`, its place under a menu with the tallest header, in
+-- UIParent units. While the drawer is closed the menu's lower edge is its header's, so the result is below 0 for a look
+-- with a low header. 0 without a menu, and with one you moved that isn't over the guide's top. A menu that Edit Mode opens
+-- without pinning it counts as closed and lies over the guide, so the guide is in the place it has in play.
+function pushed.By(room, now, top)
+	if not A.menu then return 0 end
+	local left, bottom, right, header = A.Live(A.menu.bay)
+	if not left then return 0 end
+	if A.menu.pull then
+		_, header = A.Live(A.menu.pull)
+		if now.tucked then bottom = header end
+	end
+	if A.menu.placed then
+		local half, HAIR = UIParent:GetWidth() / 2, ns.Console.HAIR
+		if A.menu.pull and now.tucked or right - half <= room[1] + HAIR or left - half >= room[3] - HAIR
+			or header < top - HAIR then return 0 end
+		return math.max(0, math.min(top - room[2], top + GAP - bottom))
+	end
+	return top + GAP - bottom
+end
+
+-- Returns the height of the quest list's share of the guide's room when the menu takes `less` of it. That comes from the
+-- list first, down to TRACKER_MIN, or to nothing while no list shows. The guide gets shorter only after that.
+function pushed.Share(room, less)
+	if less <= 0 then return room.list end
+	return math.min(room.list, math.max(pushed.listed and TRACKER_MIN or 0, room.list - less))
+end
 
 -- The plans from the last pass: g, now, and the cooldown manager's (c) and its combat one (fight).
 local kept = {}
@@ -1291,6 +1358,7 @@ local function Spot(box, def, now, g)
 	end
 	local r = g.set[def.key]
 	local at = def.at
+	local scale = r.scale and r.scale ~= 1 and r.scale or nil
 	if def.fix then
 		if r.dock then
 			HUD.Fix(box, nil)
@@ -1298,33 +1366,59 @@ local function Spot(box, def, now, g)
 		end
 		-- The rows grow away from the edge of the screen they are written from: points 1, 4 and 7 are the left ones.
 		local left = r.point % 3 == 1
-		at = left and "TOPLEFT" or "TOPRIGHT"
-		HUD.Fix(box, { r.w, r.h, left })
+		-- grow=up: more rows go up from the bottom of the room. start=left: the first piece is at the left end.
+		local up = r.grow == "up"
+		left = left or r.start == "left"
+		at = (up and "BOTTOM" or "TOP") .. (left and "LEFT" or "RIGHT")
+		HUD.Fix(box, { r.w, r.h, left, up or nil, scale })
 	end
 	local x, y = CornerOf(r, at)
-	local scale = r.scale and r.scale ~= 1 and r.scale or nil
 	if Home(box, scale, at, "BOTTOM", x, y) and def.wide then HUD.Fit(box, r.w / box:GetScale()) end
 	if def.room then def.room() end
 end
 
--- Puts the guide's boxes in the deck, from `top` down to `floor`. Returns whether there is a deck.
-local function WrittenDeck(room, top, floor)
+-- The width of the menu, the guide and the quests with written places. It is the written one, which is the minimap's in
+-- every set with the map in the same column. A map you've resized sets it as long as it is still in that column, but not
+-- with a copy saved by an older version (set.holds): the column keeps the width it had then until a layout is picked.
+local COLUMN_MOST = 520
+local function ColumnWide(set)
+	local room, skin = set.guide, Shy.addons.Skin
+	if not set.holds then return room.w end
+	local wide = skin and skin.OwnMapWidth and skin:OwnMapWidth()
+	if not wide then return room.w end
+	local _, _, right = skin:MinimapPanel()
+	if not right or math.abs(right - UIParent:GetWidth() / 2 - room[3]) > GAP then return room.w end
+	return math.min(COLUMN_MOST, math.max(HUD.COLUMN_LEAST, wide))
+end
+
+-- A box's width in UIParent units if you've set it, or while you drag it. nil: it follows the column.
+local function SetWide(box)
+	local sizing = HUD.Sizing and select(3, HUD.Sizing()) == box
+	local own = (sizing or HUD.HasSize(box)) and HUD.OwnWidth and HUD.OwnWidth(box)
+	return own and own * box:GetScale() or nil
+end
+
+-- Puts the guide's boxes in the deck, from `top` down to `floor`. Returns the deck's bottom edge, or `floor` and true if
+-- you moved the deck. nil if there is no deck. The bottom is below `floor` when the boxes can't get short enough.
+--   foot, less   the edge the deck has to stay above, also when it needs more than `floor` leaves it, and how much of the
+--                room is taken by something else. Without `foot` there is no such edge (box.room)
+local function WrittenDeck(room, top, floor, wide, foot, less)
 	local base = T.db.deck and ns.Deck.Show(Boxes(TABS, lists.held))
-	if not base then return false end
+	if not base then return nil end
 	-- Older layouts docked it to the map.
 	if HUD.HostOf(base) and HUD.Docks and HUD.Docks.Planned(base) then HUD.Forget(base) end
-	-- As wide as the widest box you've resized.
+	-- As wide as the widest box you've resized, else as the column.
 	local width
 	for _, box in ipairs(lists.held) do
-		local own = HUD.OwnWidth and HUD.OwnWidth(box)
-		if own then width = math.max(width or 0, own * box:GetScale()) end
+		local own = SetWide(box)
+		if own then width = math.max(width or 0, own) end
 	end
-	width = width or room.w
+	width = width or wide
 	local scale = base:GetScale()
 	ns.Deck.Fit(width / scale)
 	local boxes = Boxes(DECK, lists.stacked, true)
 	local moved = HUD.IsDragging(base) or HUD.HostOf(base) or Placed(base)
-	DeckRoom(boxes, not moved and top - floor or nil)
+	DeckRoom(boxes, not moved and top - floor or nil, foot and top - foot, less)
 	-- Deck() builds from the bottom up, so add up the height first.
 	local tall, open = base:GetHeight() * scale, false
 	for _, box in ipairs(boxes) do
@@ -1338,28 +1432,99 @@ local function WrittenDeck(room, top, floor)
 	end
 	tall = tall + ns.Deck.Head(open) * scale
 	Deck(room[3] - width, top - tall, room[3], top)
-	return true
+	if moved then return floor, true end
+	return top - tall
 end
 
--- The rest of Stack with written places. Every piece goes where the set has it. What is shown, how tall it is and what
--- the player moved change nothing about the others.
-local function Written(g, now)
-	local set, half = g.set, now.screen / 2
-	local room, menu = set.guide, set.menu
-	local under = Rows(OnPanel(now, nil, menu[3] + half), menu[4] + GAP)
+-- The column in a set with the menu above the guide: a copy of the places saved by an older version, or a set changed by
+-- hand. The guide's top is under the menu, so an open menu moves the guide down. Everything below keeps its foot.
+-- With such a copy (set.holds is false) the menu and the guide are exactly on their written places while the drawer is
+-- closed, and with the drawer off, so an update moves neither.
+function pushed.Above(set, now, panel, wide)
+	local room, menu, copied = set.guide, set.menu, not set.holds
+	if copied then pushed.stacked = nil end   -- pushed.Top isn't called
+	local top = copied and menu[4] or pushed.Top(set, now, menu[4])
+	local under = Rows(panel, top + GAP)
+	top = copied and room[4] - (now.drawer and 0 or menu.tray or 0) or top - menu.h - GAP
 	-- By default the menu docks under the quests (Drawers.lua). Here it has a place above them.
 	local box = under and HUD.Find(MENU)
 	if box and not box.fixed then
-		HUD.Fix(box, { menu.w, menu.h })
+		HUD.Fix(box, { wide, menu.h })
 		HUD.Apply(box)
 	end
-	local top = room[4] - (now.drawer and 0 or menu.tray or 0)
+	if not (InCombatLockdown() and A.written) then
+		pushed.by, pushed.listed = pushed.By(room, now, top), pushed.Listed()
+		if copied then pushed.by = now.drawer and not now.tucked and math.max(0, pushed.by) or 0 end
+	end
+	local open = pushed.by > 0
+	top = top - pushed.by
 	-- With the guide on, the quest list has the lower part of the room.
-	local share = room[2] + room.list
-	local guide = WrittenDeck(room, top, share + GAP)
+	local share = room[2] + pushed.Share(room, pushed.by)
+	local guide = WrittenDeck(room, top, share + GAP, wide,
+		open and room[2] + (pushed.listed and pushed.LEAST + GAP or 0) or nil, pushed.by)
 	local right, listTop = room[3] + UIParent:GetWidth() / 2, guide and share or top
-	Tracker(right, listTop, room[2])
-	List(right, listTop, room[2], room.w)
+	-- On a short screen the guide's least height reaches below the list's share while the menu is open.
+	if guide and open then listTop = math.min(listTop, guide - GAP) end
+	Tracker(right, listTop, room[2], open and pushed.LEAST or nil)
+	local list = HUD.Find(LIST)
+	List(right, listTop, room[2], list and SetWide(list) or wide)
+end
+
+-- The column in a set with the menu under the guide: the guide, the quest list, then the menu right under what they show.
+-- The foot of the column is the menu's written one. An open menu ends there at the latest, and the quests get shorter
+-- when there isn't enough room above it. While the game's tracker shows, the menu is at the foot, since the height of the
+-- tracker's content can't be followed.
+function pushed.Below(set, now, panel, wide)
+	local room, menu = set.guide, set.menu
+	local box, away, top = HUD.Find(MENU), A.MenuPlaced(), pushed.Top(set, now, room[4])
+	if away and not A.menu then Rows(panel, room[2]) end
+	if not (InCombatLockdown() and A.written) then
+		local rows = box and not away and ns.Console.Column(panel, nil, true, rowsHeld.stack).rows or 0
+		pushed.tall = rows > 0 and rows * box:GetScale() + GAP or 0
+		pushed.by, pushed.listed = away and pushed.By(room, now, top) or 0, pushed.Listed()
+	end
+	local listed = pushed.listed
+	local floor = away and room[2] or menu[2] + pushed.tall
+	top = top - pushed.by
+	local less = math.max(0, floor - room[2]) + pushed.by
+	local least = less > 0 and pushed.LEAST or pushed.CLOSED
+	local share = floor + math.max(TRACKER_MIN, pushed.Share(room, less))
+	local guide, moved = WrittenDeck(room, top, listed and share + GAP or floor, wide,
+		floor + (listed and least + GAP or 0), less + (listed and least + GAP or 0))
+	local right, listTop = room[3] + UIParent:GetWidth() / 2, guide and share or top
+	if guide and listed then listTop = guide - GAP end
+	Tracker(right, listTop, floor, least)
+	local list = HUD.Find(LIST)
+	List(right, listTop, floor, list and SetWide(list) or wide)
+	if list and list.room then Watch(list) end
+
+	-- Docked to the deck by default (Drawers.lua), so it moves with a guide you drag. With a list between them it has a
+	-- home under the list instead.
+	local under = guide and not moved and guide or top + GAP
+	if listed then
+		under = math.min(floor, listTop - least)
+		if list and list.room and list:IsShown() and not Placed(list) then
+			-- The menu is under the list's foot, so the list needs its new height in this pass.
+			if list.settle then list.settle() end
+			under = listTop - list:GetHeight() * list:GetScale()
+		end
+	end
+	if not box then return end
+	local fixed = box.fixed
+	HUD.Fix(box, listed and guide and not moved and { wide, menu.h } or nil)
+	Rows(panel, under)
+	if (fixed == nil) ~= (box.fixed == nil) then HUD.Apply(box) end
+end
+
+-- The rest of Stack with written places. Every piece goes where the set has it. What is shown, how tall it is and what
+-- the player moved change nothing about the others. The one exception is the column with the menu and the quests, which
+-- share its room (pushed.Below, pushed.Above).
+local function Written(g, now)
+	local set, half = g.set, now.screen / 2
+	local wide = ColumnWide(set)
+	local panel = OnPanel(now, nil, set.menu[3] + half, wide)
+	pushed.below = ns.Places.MenuBelow(set)
+	pushed[pushed.below and "Below" or "Above"](set, now, panel, wide)
 	if not T.db.deck then DeckBack() end
 	if InCombatLockdown() then
 		waiting = true
@@ -1587,14 +1752,26 @@ function A.Head()
 	return Head(kept.now)
 end
 
--- Whether the layout has a low map. ShyBuffs stays in the top right corner then.
+-- L.MapAt for the layout in use. nil while it isn't one of ours. It is read many times in one layout pass, so the answer
+-- is kept for the rest of the frame.
+local asked = {}
+local function MapAt()
+	local L = ns.Layout
+	if not L.IsActive() then return nil end
+	local style, size, now, gen = L.Style(), L.Size(), GetTime(), ns.Places.gen
+	if asked.time ~= now or asked.style ~= style or asked.size ~= size or asked.gen ~= gen or asked.old ~= ns.Places.old then
+		asked.time, asked.gen, asked.old = now, gen, ns.Places.old
+		asked.style, asked.size, asked.screen, asked.height = style, size, UIParent:GetWidth(), UIParent:GetHeight()
+		asked.at = L.MapAt(asked)
+	end
+	return asked.at
+end
+-- Whether the layout has the map away from the top right. ShyBuffs stays in the top right corner then.
 function T:MapLow()
-	local board = ns.Layout.IsActive() and ns.Console.ROLE[ns.Layout.Style()]
-	return board and board.map ~= nil or false
+	return MapAt() and true or false
 end
 function T:MapMiddle()
-	local board = ns.Layout.IsActive() and ns.Console.ROLE[ns.Layout.Style()]
-	return board and board.map == "mid" or false
+	return MapAt() == "mid"
 end
 
 -- The T: functions below are for other addons. All but T:Character and T:MeterRows return nil while none of our layouts
@@ -1659,10 +1836,17 @@ local UNIT_KEYS = { "player", "target", "targettarget", "focus", "pet" }
 function A.UnitHomes(plan)
 	local G = plan.partyAt
 	local homes = { partyShape = plan.party, partyWidth = G[3] - G[1], written = plan.written }
+	-- fits: by kind, the scale a written place has for the frame. nil when no frame has one.
+	local fits
 	for _, key in ipairs(UNIT_KEYS) do
 		local r = plan[key]
 		homes[key] = { "BOTTOM", "BOTTOM", (r[1] + r[3]) / 2, r[2] }
+		if r.scale and r.scale ~= 1 then
+			fits = fits or {}
+			fits[key] = r.scale
+		end
 	end
+	homes.fits = fits
 	-- On the left, because a hunter's pet happiness goes on the right.
 	homes.pet = { "BOTTOMLEFT", "BOTTOM", plan.pet[1], plan.pet[2] }
 	-- A column is anchored by the side facing the middle, so it keeps its distance to your frames at any width.
@@ -1680,6 +1864,13 @@ end
 local function ClassicParty(g, now, upright)
 	local up = T.Cockpit and T:Cockpit()
 	return ns.Parts.ClassicParty(g, now, up and ns.Layout.Fighting(now) or nil, upright)
+end
+
+-- Whether forty of the game's raid frames have a place in your layout. false where they cover something else.
+function T:GameRaidFits()
+	if not On() then return true end
+	local g = ns.Layout.Plan()
+	return not g.set or g.set.gameraid ~= nil
 end
 
 -- The space ShyFrames' raid frames fit into: { left, bottom, right, top } from the bottom middle of the screen, plus
@@ -2008,7 +2199,7 @@ local function Mapped()
 	return true
 end
 
--- Whether the layout in use has written places. The group, the farm and what is docked to the map change nothing then.
+-- Whether the layout in use has written places. The group and the farm change nothing then.
 local function Fixed()
 	return kept.g ~= nil and kept.g.set ~= nil
 end
@@ -2080,7 +2271,11 @@ function A.Start()
 		drop.Check()
 		return Resized(box)
 	end)
-	Shy:On("SHY_HUD_STACK", function() if not Fixed() then A.Soon("stack under the map") end end)
+	Shy:On("SHY_HUD_STACK", function()
+		-- With written places, only the bars between the minimap and the column move anything.
+		if Fixed() and (not pushed.stacked or HUD.Stacked(HUD.Adopted(MinimapCluster), "BOTTOM") == pushed.stacked) then return end
+		A.Soon("stack under the map")
+	end)
 	-- You're dragging an info bar over a place it can dock. Arrange now, so everything glides aside to show the result.
 	Shy:On("SHY_HUD_PREVIEW", function(box)
 		if stacking or InCombatLockdown() or not (box and box.stack) then return end
@@ -2091,4 +2286,6 @@ function A.Start()
 	end)
 	local tracker = ObjectiveTrackerFrame
 	if tracker and type(tracker.UpdateHeight) == "function" then hooksecurefunc(tracker, "UpdateHeight", KeepRoom) end
+	-- ShyQuest hides the tracker by giving it a hidden parent.
+	if tracker then hooksecurefunc(tracker, "SetParent", pushed.Look) end
 end

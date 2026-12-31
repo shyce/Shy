@@ -64,6 +64,7 @@ local WRAP_ITEMS = {
 	{ value = "DOWN", text = "Down" },
 	{ value = "UP", text = "Up" },
 }
+local ASK_WRAP_ITEMS = { { value = "auto", text = "Auto" }, WRAP_ITEMS[1], WRAP_ITEMS[2] }
 
 local function Asks()
 	if not T.db.missing then return false, "Needs Missing buffs on." end
@@ -117,7 +118,7 @@ local list = {
 	-- Whether the size was migrated from an old save isn't a setting, so Defaults keeps it.
 	reset = function()
 		T:ResetDB()
-		T.db.grown = true
+		T.db.grown, T.db.wrapped = true, true
 		T:Apply()
 		if ns.Never then ns.Never.Clear() end
 	end,
@@ -183,9 +184,13 @@ local list = {
 	{ key = "missingGrow", piece = "shybuffs-missing", label = "Requests grow", sub = true, items = GROW_ITEMS, enabled = Beside,
 		words = "direction left right side auto missing ask",
 		desc = "Which way your missing and request buff icons grow." },
-	{ key = "missingWrap", piece = "shybuffs-missing", label = "Requests wrap", sub = true, items = WRAP_ITEMS, enabled = Beside,
+	{ key = "missingWrap", piece = "shybuffs-missing", label = "Requests wrap", sub = true, items = ASK_WRAP_ITEMS, enabled = Beside,
 		words = "direction up down rows stack missing ask",
-		desc = "Which way extra rows of missing and request buffs stack." },
+		set = function(v)
+			T.db.missingWrap = v
+			T.db.wrapped = true
+		end,
+		desc = "Which way extra rows of missing and request buffs stack. Auto follows your layout." },
 	{ id = "missingAcross", piece = "shybuffs-missing", label = "Requests per row", sub = true, min = 1, max = 12, step = 1, settle = true,
 		enabled = MissingWidth, words = "width columns line icons missing ask",
 		get = function() return ns.Shelf and ns.Shelf.GetAcross and ns.Shelf.GetAcross("ask") or 3 end,

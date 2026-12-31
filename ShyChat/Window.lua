@@ -633,9 +633,10 @@ end
 local unwanted = setmetatable({}, { __mode = "k" })   -- the setting wants it hidden
 local put = setmetatable({}, { __mode = "k" })        -- we hid it, so we show it again
 
--- Edit Mode clamps ChatFrame1 to the screen with room for the button column on both sides, shown
--- or not. With the column hidden, clamp at the art's real edge instead. Blizzard recomputes the
--- insets on layout and scale changes, hence the hook on UpdateClampOffsets.
+-- Edit Mode clamps ChatFrame1 to the screen with room for the button column on both sides, shown or not, and for the edit
+-- box below. With the column hidden, the sides are clamped at the art's real edge instead. The bottom is clamped at the
+-- panel's foot either way, or a layout's chat at the bottom of the screen is pushed up into what is above it. Blizzard
+-- recomputes the insets on layout and scale changes, hence the hook on UpdateClampOffsets.
 
 local BLIZZARD_LEFT, BLIZZARD_RIGHT = 2, 15   -- Blizzard's background past the window's sides (right has the scroll bar)
 
@@ -654,18 +655,17 @@ local function Reclamp(frame)
 end
 
 local function FreeEdges(frame)
-	if db.sidebar ~= "hide" then return end
-	local _, _, top, bottom = frame:GetClampRectInsets()
+	-- A chat at the bottom of a layout from before Shy.Console.NewPlaces stays where the game's clamp had it.
+	if db.sidebar ~= "hide" and Shy.Console.NewPlaces() == false then return end
+	local wasL, wasR, top, wasB = frame:GetClampRectInsets()
 	-- Look.lua's reach, nil with default windows. The restyled edit box opens inside the panel, so the panel's foot is
 	-- the edge. Blizzard's is under the window and keeps its room.
 	local reach = Shy.wings.chat
-	local l, r, b
-	if reach then
-		l, r, b = -reach[1], reach[3], db.editSkin and -reach[4] or math.min(bottom, -reach[4])
-	else
-		l, r, b = -BLIZZARD_LEFT, BLIZZARD_RIGHT, bottom
+	local l, r, b = wasL, wasR, wasB
+	if reach then b = db.editSkin and -reach[4] or math.min(wasB, -reach[4]) end
+	if db.sidebar == "hide" then
+		if reach then l, r = -reach[1], reach[3] else l, r = -BLIZZARD_LEFT, BLIZZARD_RIGHT end
 	end
-	local wasL, wasR, _, wasB = frame:GetClampRectInsets()
 	frame:SetClampRectInsets(l, r, top, b)
 	-- A new clamp only applies when the window is next placed, so place it again now. Only when the edges changed,
 	-- since the game calls this during layout.

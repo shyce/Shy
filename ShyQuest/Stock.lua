@@ -360,6 +360,7 @@ local function Trip(item, record)
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "buy",
 		yours = true,                -- you chose it, so it leads
+		letGo = function() Choose(item, "later") end,   -- for the way back to your guide (R.LetGoChosen)
 		hover = function()
 			return { { title = "To buy", rows = { { icon = C_Item.GetItemIconByID(item), glyph = "coin", text = name, right = Price(item),
 				rightColor = UI.colors.dim } } } }

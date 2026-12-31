@@ -122,3 +122,4 @@ Shy.Way = {
 		Lead = function(...) return false end,
 	},
 }
+if Shy.Work then Shy.Work.Ways(Shy.Way) end

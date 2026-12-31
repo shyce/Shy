@@ -521,8 +521,8 @@ end
 -- The kind of mark a stop gets. A stop with a `tone`, like your corpse, is drawn as an objective.
 function ns.StopMark(stop)
 	if stop.tone then return "goal" end
-	-- ClassQuests.lua has errands that are really quests to pick up.
-	if stop.mark == "pickup" then return "pickup" end
+	-- ClassQuests.lua has errands that are really quests to pick up. A set route (Staged.lua) can end at either.
+	if stop.mark == "pickup" or stop.mark == "turnin" then return stop.mark end
 	return SIGN[stop.mark] and stop.mark or stop.kind
 end
 

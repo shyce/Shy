@@ -3295,6 +3295,8 @@ events:SetScript("OnEvent", function(_, event, ...)
 		Shy:Fire("SHY_LOGIN")
 		ok, err = pcall(Settle)
 		if not ok then geterrorhandler()(err) end
+		-- Not in the next frame: after a reload in combat, the lockdown starts once this event is over.
+		if Shy.Housings then Shy.Housings.Groups.Lay() end
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local ok, err = pcall(P.Fold)
 		if not ok then geterrorhandler()(err) end

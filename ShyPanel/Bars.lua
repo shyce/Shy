@@ -945,6 +945,9 @@ end
 --
 -- It picks again when the bar's width changes, or when B.Apply clears line.fitW. That waits (line.due) during combat
 -- and while a piece is being moved or resized. B.fits counts how often it picked.
+--
+-- A picked plugin keeps its room while it has nothing to show. fit.Brief gives that room to the others' full texts and takes
+-- it back when the plugin shows something. It runs in every layout, so also when a plugin appears, goes or changes its width.
 B.fits = 0
 local fit = { list = {}, pool = {}, tray = {} }
 function fit.Before(a, b)
@@ -1056,16 +1059,22 @@ function fit.Sooner(a, b)
 	if x ~= y then return x < y end
 	return a.pos > b.pos
 end
--- Switches items to their short text until everything fits. Runs before anything gets hidden. Only for bars that don't
--- pick their plugins. Call Groups first.
+-- Whether an item shows its short text. A bar that picks its plugins keeps this in line.picks, other bars in item.form.
+function fit.IsBrief(line, item)
+	local picks = line.picks
+	return (picks and picks[item.plugin.id] or not picks and item.form) == "short"
+end
+-- Switches items to their short text until everything fits, and back to the full text when there's room. Runs before anything
+-- gets hidden. A bar that picks its plugins leaves K.breath free, as in Fit. Call Groups first.
 fit.order, fit.groups = {}, { left, mid, right }
 function fit.Brief(line, width)
-	if line.picks then return end
+	local picks = line.picks
+	if picks then width = width * (1 - K.breath) end
 	-- Start from the full widths, so a bar that got wider goes back to full text.
 	local any = false
 	for _, list in ipairs(fit.groups) do
 		for _, item in ipairs(list) do
-			if item.form == "short" then
+			if fit.IsBrief(line, item) then
 				any = true
 				item.wide = fit.FullOf(line, item)
 			end
@@ -1096,8 +1105,8 @@ function fit.Brief(line, width)
 		local want = item.want
 		item.want = nil
 		-- Items in the open tray always show their full text.
-		if item.form ~= want and not item.inTray then
-			item.form = want
+		if fit.IsBrief(line, item) ~= (want == "short") and not item.inTray then
+			if picks then picks[item.plugin.id] = want or "full" else item.form = want end
 			Say(line, item)
 			if not item.wide then quiet = true end
 		end

@@ -4,9 +4,6 @@ The fonts that the names on the Thanks page (ThanksNames*.ttf) are cut from:
     Copyright (c) 2011, Rodrigo Fuenzalida (www.rfuenzalida.com|hello@rfuenzalida.com),
     with Reserved Font Name 'New Rocker'
     Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
-    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/egyptian-hieroglyphs)
-    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
-    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/tibetan)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

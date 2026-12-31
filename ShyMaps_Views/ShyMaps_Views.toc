@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffMaps|r Views
 ## Notes: The dungeon journal's 3D models. Needs ShyUI; loads the first time you look at a dungeon in 3D.
 ## Author: Shyce Cream
-## Version: 6.3.0
-## X-Date: 2026-12-29
+## Version: 6.3.1
+## X-Date: 2026-12-31
 ## IconTexture: Interface\AddOns\ShyMaps\Media\ShyMapsMarkColor
 ## LoadOnDemand: 1
 ## Dependencies: ShyMaps

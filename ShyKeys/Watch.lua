@@ -265,6 +265,7 @@ function Keys.Watch(addon, jobs, opts)
 			-- An item Bags() couldn't read earlier because the game hadn't loaded it.
 			if loading[item] then
 				loading[item] = nil
+				Keys.bars = Keys.bars + 1
 				Follow()
 			end
 		elseif event == "BAG_UPDATE_DELAYED" or event == "UNIT_PET" then

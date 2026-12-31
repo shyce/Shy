@@ -27,6 +27,9 @@ function Gear.Init()
 		end,
 		make = function(tile) return gear:Mark(tile) end,
 		show = function(mark, kind) mark:Set(kind) end,
+		dim = function(mark, alpha)
+			for _, texture in ipairs(mark.parts) do texture:SetAlpha(alpha) end
+		end,
 	})
 
 	-- SHY_GEAR fires when ShyGear's verdicts may have changed. Slots painted before are redrawn.

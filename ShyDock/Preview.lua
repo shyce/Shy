@@ -219,7 +219,8 @@ P.DESIGN_WORDS = {
 	},
 	hearth = {
 		{ back = "Three rows of bars, one down the right edge." },
-		{ differs = "Two rows of bars. None down the right edge." },
+		{ differs = "Two rows of bars. None down the right edge.", back = "Starts with two rows of bars." },
+		{ differs = "Two bars on each side of the map." },
 	},
 	twin = {
 		{ line = "Your cooldowns are bottom middle, with a block of bars either side.",
@@ -251,7 +252,7 @@ function P.Tags(style)
 			or "top",
 		frames = not role and "bars" or role.frames == "low" and "bars low" or role.frames == "corner" and "corner top"
 			or role.frames == "ends" and "ends bars" or role.frames == "roofs" and "chat meter roof" or "beside",
-		screen = fits and (fits.wide and "wide big" or "tall big") or TAGGED.small[style] and "small" or "any",
+		screen = fits and "wide" or TAGGED.small[style] and "small" or "any",
 	}
 	local G = role and role.group
 	out.group = not G and "top left"
@@ -460,7 +461,7 @@ local BLOCKS = {
 	BOX = { ["shyframes-player"] = "you", ["shyframes-pet"] = "you", ["shyframes-target"] = "target",
 		["shyframes-targettarget"] = "target", ["shyframes-focus"] = "focus", ["shyframes-party"] = "group",
 		["shybuffs-shelf"] = "buffs", ["shybuffs-debuffs"] = "buffs", ["shybuffs-missing"] = "buffs", ["shyquest-tracker"] = "guide",
-		["shyquest-objectives"] = "quests", ["shyquest"] = "quests", ["shydock-deck"] = "deck", ["shydock-shell"] = "cooldowns",
+		["shyquest-objectives"] = "quests", ["shyquest"] = "quests", ["shydock-deck"] = "deck",
 		["shyskin.meter"] = "meter", ["shychat.second"] = "chat" },
 	LESSER = { ["shyframes-pet"] = true, ["shyframes-targettarget"] = true, ["shyframes-focus"] = true },
 	PALE = { ["shybuffs-debuffs"] = true },
@@ -529,16 +530,17 @@ function P.Blocks.Plan(g, now, c, out, added)
 	local reveal, fights = role and role.reveal, role and role.combat
 	local w, x = g.width / 2, g.x or 0
 	for _, bar in ipairs(g.stacked) do
-		local y = g.rows[bar]
-		local block = Block(out, "bars", x - w, y, x + w, y + g.button + g.gap)
+		local y, lines = g.rows[bar], bar == "main" and g.columns and Console.BUTTONS / g.columns or 1
+		local block = Block(out, "bars", x - w, y, x + w, y + lines * (g.button + g.gap))
 		block.apart, block.outline = true, reveal and bar ~= "main" or nil
 		block.added = added and added[bar] or nil
 	end
-	local apart = g.apart
-	if apart and apart.on then
-		local half = (apart.columns * g.pitch - g.gap) / 2
-		local block = Block(out, "bars", apart.x - half, apart.y, apart.x + half, apart.y + apart.lines * g.pitch)
-		block.apart, block.added = true, added and added[apart.bar] or nil
+	for _, apart in pairs(g.aparts or {}) do
+		if apart.on then
+			local half = (apart.columns * g.pitch - g.gap) / 2
+			local block = Block(out, "bars", apart.x - half, apart.y, apart.x + half, apart.y + apart.lines * g.pitch)
+			block.apart, block.added = true, added and added[apart.bar] or nil
+		end
 	end
 	local with = BLOCKS.with
 	local threat = Shy.addons.Threat
@@ -756,6 +758,10 @@ local function Foot(layout, Rect, Put, On)
 			if block then block.side = side end
 		end
 	end
+	-- ShyBars keeps room for the tracking bars even while you have none.
+	local bars = Shy.addons.Bars
+	local room = bars and bars.StackRoom and bars:StackRoom()
+	if room then y = max(y, t + gap + room) end
 	for _, def in ipairs(BLOCKS.STACK) do
 		local a, entry
 		if On(def) then a, entry = L.ShippedAt(layout, _G[def[1]]) end
@@ -806,6 +812,21 @@ local function QuestsAt(map, sides, wide)
 	return left - reach - seam, min(high + reach, foot)
 end
 
+-- A side bar's rect with the scale the game gives it to fit between the minimap and the menu
+-- (EditModeManagerFrame:UpdateRightActionBarPositions). It is anchored to the middle of the screen's right edge, and its
+-- offset is scaled too. map: the bottom edge of the minimap.
+local FIT = { map = 10, menu = 24 }
+local function Fit(layout, frame, l, b, r, t, map)
+	local _, entry = ns.Layout.ShippedAt(layout, frame)
+	local bags = _G.MicroButtonAndBagsBar
+	local menu = bags and select(4, UI.ScreenRect(bags, true))
+	if not (entry and entry.isInDefaultPosition and map and menu) then return { l, b, r, t } end
+	local k = min(1, (map - FIT.map - menu - FIT.menu) / (t - b))
+	if k <= 0 then return { l, b, r, t } end
+	local wide, middle = UIParent:GetWidth(), UIParent:GetHeight() / 2
+	return { wide + (l - wide) * k, middle + (b - middle) * k, wide + (r - wide) * k, middle + (t - middle) * k }
+end
+
 function P.Blocks.Game(preset, bars, out)
 	local L = ns.Layout
 	local layout = type(preset) == "table" and preset or L.Shipped(preset)
@@ -824,13 +845,19 @@ function P.Blocks.Game(preset, bars, out)
 	local function On(def) return _G[def[1]] ~= nil and (bars == nil or bars[def[2]] == true) end
 	Foot(layout, Rect, Put, On)
 
-	-- The side bars
+	local cl, cb, cr, ct = Rect(MinimapCluster, 0)
+	local ml, mb, mr, mt, ours = MapAt(cl, cb, cr, ct)
+
+	-- The side bars. ShyBars lowers its copy if the minimap covers their top.
 	local sides, over = {}, 0
+	local copy = Shy.addons.Bars
 	for _, def in ipairs(BLOCKS.SIDES) do
 		if On(def) then
 			local l, b, r, t = Rect(_G[def[1]], 0)
 			if l then
-				local at = { l - over, b, r - over, t }
+				local at = Fit(layout, _G[def[1]], l - over, b, r - over, t, mb or cb)
+				local down = ml and copy and copy.SideDrop and copy:SideDrop(at[1], at[2], at[3], at[4], ml, mb, mr) or 0
+				at[2], at[4] = at[2] - down, at[4] - down
 				Put("sides", at[1], at[2], at[3], at[4])
 				over = over + (r - l) + BLOCKS.SIDE_GAP - RIGHT_ACTION_BAR_DEFAULT_PADDING_X
 				sides[#sides + 1] = at
@@ -856,8 +883,6 @@ function P.Blocks.Game(preset, bars, out)
 	end
 
 	-- The map, and the buffs beside it
-	local cl, cb, cr, ct = Rect(MinimapCluster, 0)
-	local ml, mb, mr, mt, ours = MapAt(cl, cb, cr, ct)
 	local map = Put("map", ml, mb, mr, mt)
 	if map then map.game = not ours or nil end
 	-- The written places of the pieces the game doesn't place. x is from the middle of the screen.
@@ -885,6 +910,8 @@ function P.Blocks.Game(preset, bars, out)
 	local mine = list ~= nil and ml ~= nil
 	if mine then
 		local w = list:GetWidth() * list:GetScale()
+		-- On one of our layouts the list has that layout's width, which isn't the width it gets here.
+		if L.IsActive() and set.guide then w = set.guide[3] - set.guide[1] end
 		qr, qt = QuestsAt({ ml, mb, mr, mt }, sides, w)
 		ql = qr - w
 	end
@@ -1830,7 +1857,7 @@ function P.Gallery(parent, width, height, opts)
 			if kept[id] then
 				ok = true
 			else
-				ok, reason = Console.Fits(id, wide, tall, id == ns.char.style)
+				ok, reason = Console.Fits(id, wide, tall, id == ns.char.style, ns.Layout.Designs.Ruled(id))
 				ok = ok and true or false
 			end
 			if fits[id] ~= ok or why[id] ~= reason then
@@ -2426,7 +2453,11 @@ function P.Switch()
 	-- You use our cooldown manager without a layout (Layout.PlateUp).
 	if not L.IsActive() and L.Plated() then
 		local setup = Shy.Setup
-		return L.Report(L.PlateUp({ live = setup ~= nil and setup.IsOpen ~= nil and setup.IsOpen() }))
+		-- Setup, or a layout you're trying, decides later whether the change is kept.
+		local tried = L.Previewing() or (setup ~= nil and setup.IsOpen ~= nil and setup.IsOpen())
+		local ok, why = L.PlateUp({ live = true })
+		if ok and not tried then L.Keep() end
+		return L.Report(ok, why)
 	end
 	if not L.IsActive() or L.Custom() then
 		L.Switch()
@@ -2564,7 +2595,7 @@ local function Before()
 	local L = ns.Layout
 	P.OnNow()   -- so the first card keeps saying what you had
 	return { mine = not L.IsActive() or L.Changed(), keys = P.Keys.Laid(), card = P.Standing(),
-		designs = Shy.CopyTable(ns.char.designs or {}) }
+		designs = Shy.CopyTable(ns.char.designs or {}), old = ns.Places and ns.Places.old }
 end
 
 -- Tries a pick live.
@@ -2806,9 +2837,11 @@ local function Pair(base, had, now)
 	if pair.base == base and pair.had == had and pair.to == now and pair.style == p.style and pair.size == p.size
 		and pair.bars == bars and pair.from == from then return pair end
 	local ok, err = pcall(function()
-		local planner = L.Planner(p.size)
-		Console.As(base, had, pair.was.Lay, pair.was, p.size, p.style, Console.As(base, had, P.Shown, p.style, P.Used()), from, planner)
-		pair.now:Lay(p.size, p.style, bars, from, planner)
+		-- What you had is drawn on the rules it was on (Before.lua), or both pictures could be the same.
+		ns.Places.As(K.was and K.was.old, function()
+			Console.As(base, had, pair.was.Lay, pair.was, p.size, p.style, Console.As(base, had, P.Shown, p.style, P.Used()), from, L.Planner(p.size))
+		end)
+		pair.now:Lay(p.size, p.style, bars, from, L.Planner(p.size))
 	end)
 	if not ok then
 		geterrorhandler()(err)

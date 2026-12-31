@@ -8,40 +8,41 @@
 -- The bars use the same overlays as the nameplate cast bars (ShyCore's CastGuard.lua): UI.CastCoat over the fill,
 -- UI.CastGuard for a cast that can't be interrupted, and UI.CastStop's color for one you can interrupt. In a look with
 -- the game's art, Blizzard's fill is unchanged unless the look's tint option is on.
--- ShyDock's cockpit (its plate under your character) can hold your cast bar. There it has no panel, and its icon shows.
+-- Icon and bar are in one panel in the theme's look, whose edge goes right round them. The icon is as tall as the bar,
+-- and name and time are on the bar. Your bar's icon shows too, which Blizzard hides.
+-- ShyDock's cockpit (its plate under your character) can hold your cast bar. The cockpit draws the panel then.
 
 local ADDON, ns = ...
 local B, UI, Skin, Theme = Shy.Brand, Shy.UI, Shy.Skin, Shy.Theme
 local C = Skin.colors
 local WHITE = { 1, 1, 1 }
 
--- Panel insets { left, top, right, bottom }. LOOKS picks one by bar.look, which SetLook sets.
-local PANELS = {
-	below = { -5, -5, -5, -17 },        -- "CLASSIC": name under the bar
-	withIcon = { -29, -6, -5, -20 },    -- no look: name under the bar, 20 px icon and shield at the left
-	beside = { -26, -8, -6, -8 },       -- "UNITFRAME": name on the bar, 16 px icon beside it
-}
-local LOOKS = { CLASSIC = "below", UNITFRAME = "beside" }
-local ICONS = { below = 16, withIcon = 20, beside = 16 }   -- icon size for each panel
+local MINI = { mini = true }                             -- the panel round icon and bar has the look's small border
+local LOOKS = { CLASSIC = true, UNITFRAME = true }       -- the values of bar.look (SetLook) we lay out
 -- Sizes of the target, focus and boss bars in Blizzard's XML. Measuring those bars is restricted.
 local FOE_WIDTH, BOSS_WIDTH, FOE_TALL = 150, 120, 10
 
 -- Name and time. Sizes and distances are in units.
 --   least       minimum font size of a long name, which is truncated below it
---   under, on   font size for text under the bar, and on it
+--   on          font size on the bar
 --   share       font size on a docked bar, as a share of the bar's height. most: its maximum
 --   time        width reserved for the time, as a multiple of the font size
---   down        from the bar's bottom edge to the middle of the row under it. foe: the same on a bar with an icon, whose
---               panel is taller
---   row         height of that row
---   side        inset at both ends of that row
-local WORDS = { least = 9, under = 11, on = 10, share = 0.78, most = 13, time = 3.4, down = 8, foe = 10, row = 12, side = 2 }
+local WORDS = { least = 9, on = 10, share = 0.78, most = 13, time = 3.4 }
 
 local WAIT = 0.5      -- multiplies the fill's color while your interrupt is on cooldown
 local SHIELD = 1.5    -- maximum height of the guard's shield, as a multiple of the icon size
 
--- Our spark: a line on the fill's end with a trail behind it
-local SPARK = { line = 2, trail = 14, alpha = 0.95, glow = 0.55 }
+-- Our spark: a thin line on the fill's end with a flare over it and a light behind it. Widths are in units. The empty part
+-- of the bar stays dark, so the line is where the cast is.
+--   flare         the flare's width and height, as multiples of the bar's height
+--   glow          the light's alpha at the line. Low, because the name can be over it
+--   low, breath   the flare fades between full and `low`, in `breath` seconds each way. The light doesn't: an animated
+--                 alpha replaces the colors of a gradient, and the light would be a white block
+--   ink, slash    in a look with a hard end (UI.CastArt): a black line, and a bright strip behind it with this alpha
+local SPARK = { line = 1, trail = 24, flare = { 1.15, 1.6 }, alpha = 0.9, glow = 0.3, low = 0.7,
+	breath = 1.1, ink = 2, slash = { 3, 0.75 } }
+-- The empty part of our bars is the theme's well at this brightness, so the fill stands out.
+local EMPTY = 0.45
 
 -- Blizzard's glows for a finished cast, which we tint. They only fit a bar of the default size.
 local FINISH = {
@@ -55,7 +56,6 @@ local OUTER = { "InterruptGlow", "ChargeGlow" }
 local NOTHING = { 0, 0, 0, 0 }
 
 local hooked = {}
-local tiles = {}    -- bar -> its icon's slot
 local full = setmetatable({}, { __mode = "k" })   -- bar -> true while it shows the art of a finished cast
 local stopped = setmetatable({}, { __mode = "k" })   -- bar -> true while that cast was interrupted or failed
 local hatched = setmetatable({}, { __mode = "k" })   -- fills we set to tile
@@ -69,12 +69,14 @@ local sizes = setmetatable({}, { __mode = "k" })     -- bar -> font size of the 
 --   over          parent of the text, one frame level above the guard
 --   k             the bar's height / UI.GUARD.TALL, the scale both overlays take
 --   side          icon size
+--   back          the dark background behind the icon
+--   icon          true while the bar shows its icon because of us
 --   shut          true while the guard is shown, also if a secret boolean sets its alpha to 0
 --   shaded        true while Shade controls the icon's alpha
 local dress = {}
 local wasGameArt
 local TEXT_IN = 4    -- text inset on a docked bar
-local ICON_GAP = 2   -- between icon and bar outside the cockpit, which uses a different gap
+local ICON_GAP = 1   -- the line between icon and bar outside the cockpit, which uses a different gap
 
 -- Returns the icon size and its gap to the bar while the cockpit holds this bar, else nil.
 local function Docked(bar)
@@ -89,6 +91,8 @@ local function Bars()
 	return list
 end
 
+-- Name and time are outlined, because the fill moves under them and its end is bright. On our fill they have a shadow too
+-- (Shadow).
 local function LabelFont(size)
 	return UI.TitleFont(size, "OUTLINE")
 end
@@ -96,6 +100,13 @@ end
 -- NameFont because the time has a localized letter ("2.4 s").
 local function TimeFont(size)
 	return UI.NameFont(size, "OUTLINE")
+end
+
+-- Call it after setting a font object, which also sets the shadow.
+local function Shadow(bar, fontString)
+	if not worn[bar] then return end
+	fontString:SetShadowOffset(1, -1)
+	fontString:SetShadowColor(0, 0, 0, 1)
 end
 
 -- Whether the time shows on this bar. Only the bars from Blizzard's big template have one.
@@ -125,8 +136,7 @@ local function Room(bar, size)
 	if bar.showShield then width = bar.boss and BOSS_WIDTH or FOE_WIDTH else width = bar:GetWidth() end
 	if issecretvalue(width) or not width or width <= 0 then return nil end
 	local time = Timed(bar) and size * WORDS.time or 0
-	if docked[bar] or bar.look == "UNITFRAME" then return width - 2 * TEXT_IN - time end
-	return width - 2 * (WORDS.side + time)
+	return width - 2 * TEXT_IN - time
 end
 
 -- Returns the colors of the name and the time. Blizzard's fill can be as gold as the theme's text, so on it both are
@@ -148,6 +158,7 @@ local function Fit(bar)
 		size = size - 1
 		text:SetFontObject(LabelFont(size))
 	end
+	Shadow(bar, text)
 	local ink = Ink(bar)
 	text:SetTextColor(ink[1], ink[2], ink[3])   -- SetFontObject also sets the font's color
 end
@@ -167,11 +178,10 @@ local function InRow(kit, bar)
 	if time then kit:Place(time, 0, 0, { "RIGHT", bar, "RIGHT", -TEXT_IN, timeUp }) end
 end
 
--- Sets the font, size and color of the name and time. on: they're on the bar, not under it. The outline keeps them
--- readable over a bright fill. Returns the size.
-local function Face(kit, bar, on)
+-- Sets the font, size and color of the name and time.
+local function Face(kit, bar)
 	local text, time = bar.Text, bar.CastTimeText
-	local size = on and WORDS.on or WORDS.under
+	local size = WORDS.on
 	if docked[bar] then
 		local tall = bar:GetHeight()
 		if not issecretvalue(tall) and tall then
@@ -181,31 +191,18 @@ local function Face(kit, bar, on)
 	sizes[bar] = size
 	local ink, timeInk = Ink(bar)
 	kit:FontObject(text, LabelFont(size))
+	Shadow(bar, text)
 	kit:Text(text, ink)
 	if time then
 		kit:FontObject(time, TimeFont(size))
+		Shadow(bar, time)
 		kit:Text(time, timeInk)
 	end
-	return size
 end
 
--- Letters and places the name and time: in one row on the bar, or in a row under it.
 local function Letter(kit, bar)
-	local text, time = bar.Text, bar.CastTimeText
-	local on = docked[bar] or bar.look == "UNITFRAME"
-	local size = Face(kit, bar, on)
-	if on then
-		InRow(kit, bar)
-	else
-		-- The same room is left at both ends, so the name stays in the middle.
-		local side = WORDS.side + (Timed(bar) and size * WORDS.time or 0)
-		local y = -(bar.look and WORDS.down or WORDS.foe)
-		local up = y + Rise(bar, text, WORDS.row, true)
-		kit:Place(text, 0, nil, { "LEFT", bar, "BOTTOMLEFT", side, up }, { "RIGHT", bar, "BOTTOMRIGHT", -side, up })
-		if time then
-			kit:Place(time, 0, 0, { "RIGHT", bar, "BOTTOMRIGHT", -WORDS.side, y + Rise(bar, time, WORDS.row) })
-		end
-	end
+	Face(kit, bar)
+	InRow(kit, bar)
 	Fit(bar)
 end
 
@@ -286,13 +283,15 @@ end
 
 -- Our spark. It's anchored to the fill, so it's on the fill's end even when the cast's times are secret. Blizzard's is
 -- hidden by alpha and still says when one shows.
-local sparks = {}   -- bar -> { line, trail, fill: the fill it's anchored to }
+local sparks = {}   -- bar -> { line, trail, flare, breath: the flare's animation, fill: the fill it's anchored to }
 
 local function RestSpark(bar)
 	local spark = sparks[bar]
 	if not spark then return end
 	spark.line:Hide()
 	spark.trail:Hide()
+	spark.flare:Hide()
+	spark.breath:Stop()
 end
 
 local function Spark(bar)
@@ -304,14 +303,24 @@ local function Spark(bar)
 	if not fill then return end
 	local spark = sparks[bar]
 	if not spark then
-		spark = { line = bar:CreateTexture(nil, "OVERLAY", nil, -1), trail = bar:CreateTexture(nil, "ARTWORK", nil, 3) }
-		-- The trail is cut at the bar's left end while the fill is shorter than it.
+		spark = { line = bar:CreateTexture(nil, "OVERLAY", nil, -1), trail = bar:CreateTexture(nil, "ARTWORK", nil, 3),
+			flare = bar:CreateTexture(nil, "ARTWORK", nil, 5) }
+		-- The light is cut at the bar's start.
 		local mask = bar:CreateMaskTexture()
 		mask:SetTexture("Interface\\Buttons\\WHITE8X8", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 		mask:SetAllPoints(bar)
+		spark.trail:SetBlendMode("ADD")
 		spark.trail:SetTexture("Interface\\Buttons\\WHITE8X8")
 		spark.trail:AddMaskTexture(mask)
-		spark.trail:SetWidth(SPARK.trail)
+		spark.flare:SetBlendMode("ADD")
+		UI.Mipped(spark.flare, Shy.MEDIA .. "CastFlare", "CLAMP", "CLAMP")
+		spark.breath = spark.flare:CreateAnimationGroup()
+		spark.breath:SetLooping("BOUNCE")
+		local fade = spark.breath:CreateAnimation("Alpha")
+		fade:SetFromAlpha(1)
+		fade:SetToAlpha(SPARK.low)
+		fade:SetDuration(SPARK.breath)
+		fade:SetSmoothing("IN_OUT")
 		sparks[bar] = spark
 	end
 	if spark.fill ~= fill then
@@ -321,13 +330,36 @@ local function Spark(bar)
 			piece:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
 			piece:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
 		end
+		spark.flare:ClearAllPoints()
+		spark.flare:SetPoint("CENTER", fill, "RIGHT", 0, 0)
 	end
-	local light = Theme.light
-	spark.line:SetWidth(UI.Px(SPARK.line, Shy.Per(bar), 1))
-	spark.line:SetColorTexture(light[1], light[2], light[3], SPARK.alpha)
-	Shy.Gradient(spark.trail, "HORIZONTAL", light[1], light[2], light[3], 0, light[1], light[2], light[3], SPARK.glow)
+	local light, per = Theme.light, Shy.Per(bar)
+	local art = UI.CastArt()
+	local hard = art ~= nil and art.hard == true
+	if hard then
+		local wide, alpha = SPARK.slash[1], SPARK.slash[2]
+		spark.line:SetWidth(UI.Px(SPARK.ink, per, 1))
+		spark.line:SetColorTexture(0, 0, 0, 1)
+		spark.trail:SetWidth(wide + SPARK.ink)
+		Shy.Gradient(spark.trail, "HORIZONTAL", light[1], light[2], light[3], alpha, light[1], light[2], light[3], alpha)
+	else
+		local tall = Tall(bar) or FOE_TALL
+		local r, g, b = Theme.Accent()
+		spark.line:SetWidth(UI.Px(SPARK.line, per, 1))
+		spark.line:SetColorTexture(light[1], light[2], light[3], SPARK.alpha)
+		spark.trail:SetWidth(SPARK.trail)
+		Shy.Gradient(spark.trail, "HORIZONTAL", r, g, b, 0, light[1], light[2], light[3], SPARK.glow)
+		spark.flare:SetSize(tall * SPARK.flare[1], tall * SPARK.flare[2])
+		spark.flare:SetVertexColor((r + light[1]) / 2, (g + light[2]) / 2, (b + light[3]) / 2)
+	end
 	spark.line:Show()
 	spark.trail:Show()
+	spark.flare:SetShown(not hard)
+	if hard then
+		spark.breath:Stop()
+	elseif not spark.breath:IsPlaying() then
+		spark.breath:Play()
+	end
 end
 
 -- Call it before Blizzard's art goes back on: our fill tiles, and theirs must not.
@@ -343,12 +375,13 @@ end
 -- Whether this bar's look has an icon. Icon:IsShown() isn't usable here: in HandleCastStart, UpdateBarFillTexture runs
 -- before UpdateIconShown.
 local function Iconed(bar)
-	return docked[bar] or bar.showIcon and (bar.look == nil or bar.look == "UNITFRAME") or false
+	local d = dress[bar]
+	return docked[bar] or d and d.icon or bar.showIcon and (bar.look == nil or bar.look == "UNITFRAME") or false
 end
 
--- Hides the icon and its frame while the guard's shield covers them. Uses alpha, because locks[bar] can be secret.
+-- Hides the icon while the guard's shield covers it. Uses alpha, because locks[bar] can be secret.
 local function Shade(bar)
-	local d, tile = dress[bar], tiles[bar]
+	local d = dress[bar]
 	local shut = d ~= nil and d.shut and Iconed(bar)
 	if not shut and not (d and d.shaded) then return end
 	d.shaded = shut
@@ -356,7 +389,6 @@ local function Shade(bar)
 	local locked = false
 	if shut and There(locks[bar]) then locked = locks[bar] end
 	bar.Icon:SetAlphaFromBoolean(locked, 0, 1)
-	if tile then tile.frame:SetAlphaFromBoolean(locked, 0, 1) end
 end
 
 -- Shows the guard if the cast can't be interrupted, else the coat. With a secret `locked` both frames are shown, and
@@ -389,9 +421,7 @@ end
 local function PaintFill(bar)
 	local state, locked = Kind(bar)
 	local d = dress[bar]
-	-- The coat and the guard both draw a rim, so the steel border is hidden unless neither is shown. On a docked bar the
-	-- kit has hidden it already.
-	if d and not docked[bar] then bar.Border:SetAlpha(state == CastingBarType.Empowered and 1 or 0) end
+	local stand = Stand(bar)
 	if state == CastingBarType.Empowered then
 		Unhatch(bar)
 		if d then
@@ -402,7 +432,6 @@ local function PaintFill(bar)
 	end
 	Skin.HatchBar(bar)
 	hatched[bar:GetStatusBarTexture()] = true
-	local stand = Stand(bar)
 	local r, g, b = FillColor(state, full[bar], stand)
 	if issecretvalue(locked) and not full[bar] then
 		local idle, Pick = C.idle, C_CurveUtil.EvaluateColorValueFromBoolean
@@ -463,11 +492,11 @@ end
 
 local function ShowIcon(bar)
 	-- Blizzard hides the icon on your bar.
-	if docked[bar] then bar.Icon:Show() end
-	local tile = tiles[bar]
-	if tile then
+	if docked[bar] or dress[bar] and dress[bar].icon then bar.Icon:Show() end
+	-- The icon of another unit's bar can be hidden by a secret value.
+	if dress[bar] and dress[bar].back then
 		local shown = bar.Icon:IsShown()
-		tile:Bare(issecretvalue(shown) or not shown)
+		dress[bar].back:SetShown(worn[bar] == true and not issecretvalue(shown) and shown)
 	end
 	Shade(bar)
 end
@@ -619,7 +648,7 @@ local function Dress(bar, side)
 	if not tall then return end
 	local d, level = dress[bar], bar:GetFrameLevel()
 	if not d then
-		d = { coat = UI.CastCoat(bar), over = CreateFrame("Frame", nil, bar) }
+		d = { coat = UI.CastCoat(bar, true), over = CreateFrame("Frame", nil, bar) }
 		d.over:SetAllPoints(bar)
 		d.over:EnableMouse(false)
 		dress[bar] = d
@@ -628,6 +657,13 @@ local function Dress(bar, side)
 	if d.guard then d.guard:SetFrameLevel(level + 2) end
 	d.over:SetFrameLevel(level + 3)
 	d.k, d.side = tall / UI.GUARD.TALL, side
+	-- A pixel larger than the icon, as Blizzard's background is than the bar. It covers the inner lines of a thick edge.
+	if not d.back then d.back = bar:CreateTexture(nil, "BACKGROUND", nil, 2) end
+	local past = UI.Px(1, Shy.Per(bar), 1)
+	d.back:ClearAllPoints()
+	d.back:SetPoint("TOPLEFT", bar.Icon, -past, past)
+	d.back:SetPoint("BOTTOM", bar.Icon, 0, -past)
+	d.back:SetPoint("RIGHT", bar, "LEFT")
 	Lift(bar, d.over)
 end
 
@@ -636,7 +672,11 @@ local function Undress(bar)
 	if not d then return end
 	Protect(bar, false)
 	d.coat:Hide()
-	bar.Border:SetAlpha(1)
+	if d.back then d.back:Hide() end
+	if d.icon then
+		d.icon = nil
+		bar.Icon:SetShown(bar:ShouldIconBeShown() == true)
+	end
 	Lift(bar, bar)
 end
 
@@ -707,6 +747,36 @@ local function HookBar(m, bar)
 	end)
 end
 
+-- Colors the empty part and what's behind the icon. Both the background and the track, because Blizzard's background
+-- reaches a pixel past some bars and the track doesn't.
+local empty = {}
+local function Empty(kit, bar)
+	local well = C.well
+	empty[1], empty[2], empty[3], empty[4] = well[1] * EMPTY, well[2] * EMPTY, well[3] * EMPTY, well[4]
+	kit:Art(bar.Background, empty)
+	kit:Track(bar, empty)
+	local back = dress[bar] and dress[bar].back
+	if back then back:SetColorTexture(empty[1], empty[2], empty[3], 1) end
+end
+
+-- Sizes the panel's frame round icon and bar, and returns it. The look's edge decides how far out it goes, so call it
+-- again after a change of look.
+local hugs = {}   -- bar -> that frame
+local function Hug(bar, side)
+	local hug = hugs[bar]
+	if not hug then
+		hug = CreateFrame("Frame", nil, bar)
+		hug:EnableMouse(false)
+		hugs[bar] = hug
+	end
+	MINI.look = Theme.Look()
+	local l, t, r, b = UI.LookHug(MINI, Shy.Per(bar))
+	hug:ClearAllPoints()
+	hug:SetPoint("TOPLEFT", bar, -l - side - ICON_GAP, t)
+	hug:SetPoint("BOTTOMRIGHT", bar, r, -b)
+	return hug
+end
+
 local function PaintBar(m, kit, bar)
 	HookBar(m, bar)
 	local side, gap = Docked(bar)
@@ -731,54 +801,39 @@ local function PaintBar(m, kit, bar)
 		kit:Place(bar.Icon, side, side, { "RIGHT", bar, "LEFT", -gap, 0 })
 		kit:Crop(bar.Icon, unpack(UI.ICON_TRIM))
 		Letter(kit, bar)
-		tiles[bar] = nil
 		ShowIcon(bar)
 		return
 	end
 	UI.GameTint(bar.Border, false)
 	local look = bar.look
-	local panel = look == nil and "withIcon" or LOOKS[look]
-	if not side and not panel then return end   -- unknown look
+	if not side and not (look == nil or LOOKS[look]) then return end   -- unknown look
 
 	worn[bar] = true
 	kit:Hide(bar.TextBorder)
-	if side then
-		-- The cockpit draws a frame around the icon and the bar, so neither gets one here.
-		docked[bar] = true
-		kit:Place(bar.Icon, side, side, { "RIGHT", bar, "LEFT", -gap, 0 })
-		kit:Crop(bar.Icon, unpack(UI.ICON_TRIM))
-	else
-		docked[bar] = nil
-		kit:Plate(bar, { key = panel, panel = true, brackets = false, inset = PANELS[panel], hud = true })
+	docked[bar] = side and true or nil
+	if not side then
+		side, gap = Tall(bar) or FOE_TALL, ICON_GAP
+		kit:Plate(bar, { panel = true, brackets = false, to = Hug(bar, side), hud = true, mini = true })
 	end
-	-- Both, because Blizzard's background reaches a pixel past some bars and the track doesn't.
-	kit:Art(bar.Background, C.well)
-	kit:Track(bar)
-	if side then
-		kit:Hide(bar.Border)
-	else
-		kit:Art(bar.Border, Skin.FRAME, { slice = Skin.FRAME_SLICE, color = C.metal })
-	end
+	kit:Place(bar.Icon, side, side, { "RIGHT", bar, "LEFT", -gap, 0 })
+	kit:Crop(bar.Icon, unpack(UI.ICON_TRIM))
+	kit:Hide(bar.Border)
 	kit:Hide(bar.Spark)
 	for _, key in ipairs(AROUND) do kit:Hide(bar[key]) end
 	for _, key in ipairs(OUTER) do kit:Art(bar[key], NOTHING) end
 	-- A docked bar can be any size, so Blizzard's glows wouldn't fit it.
-	if side then
+	if docked[bar] then
 		for _, key in ipairs(FINISH) do kit:Art(bar[key], NOTHING) end
 	end
 	PaintLights(kit, bar)
 	kit:Hide(bar.BorderShield)
 	Eye(bar)
-	Dress(bar, side or ICONS[panel])
+	Dress(bar, side)
+	Empty(kit, bar)
+	if dress[bar] then dress[bar].icon = look ~= "UNITFRAME" and not bar.showShield or nil end
 	PaintFill(bar)
 	Spark(bar)
 	Letter(kit, bar)
-
-	if side then
-		tiles[bar] = nil
-	else
-		tiles[bar] = kit:Tile(bar, { to = bar.Icon, x = -1, y = -1, well = false, hover = false, icon = bar.Icon })
-	end
 	ShowIcon(bar)
 end
 
@@ -814,9 +869,8 @@ local m = ns.Module({
 			Watch()
 		end
 		for bar in pairs(worn) do
-			kit:Art(bar.Background, C.well)
-			kit:Track(bar)
-			if not docked[bar] then kit:Tint(bar.Border, C.metal, true) end
+			Empty(kit, bar)
+			if not docked[bar] and dress[bar] then Hug(bar, dress[bar].side) end
 			PaintLights(kit, bar)
 			PaintFill(bar)
 			Spark(bar)

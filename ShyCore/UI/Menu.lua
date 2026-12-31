@@ -1486,6 +1486,7 @@ end
 --                                   the widget's OnEnter. Lists can then scroll without placing buttons again.
 -- opts:
 --   strata, level                   defaults: just above the widget
+--   before(widget, mouseButton, button)  just before the secure action of a click
 --   click(widget, mouseButton, button)   after a click
 --   again()                         after combat, to place the buttons again
 --   hover(widget) -> attrs          for Under: the widget's attributes now, or nil for no button. Return the same table
@@ -1611,6 +1612,10 @@ do
 		end
 		b:HookScript("OnMouseDown", Tell("OnMouseDown"))
 		b:HookScript("OnMouseUp", Tell("OnMouseUp"))
+		b:SetScript("PreClick", function(self, button, down)
+			if down or not pool.opts.before or UI.Pull.Dragged(self.widget) then return end
+			pool.opts.before(self.widget, button, self)
+		end)
 		b:SetScript("PostClick", function(self, button, down)
 			if down or not pool.opts.click or UI.Pull.Dragged(self.widget) then return end
 			pool.opts.click(self.widget, button, self)

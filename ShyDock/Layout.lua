@@ -20,7 +20,8 @@
 --   bay, strip        ShyTip's ping and marker buttons, beside it
 --   hand row          the row for your cast bar or swing timer
 --   rack              a side bar's housing (Rack.lua)
---   loose             pieces you've taken out (ns.char.loose); the plan keeps no room for them
+--   loose             pieces you've taken out (ns.char.loose); the plan keeps no room for them. While another layout is
+--                     on, ours are in ns.char.out (L.KeepOut)
 --
 -- The cooldown manager is planned at its original size, measured from the middle of its top edge. Its size setting
 -- (T.db.cockpitScale) is applied afterwards, so changing it never needs a new layout.
@@ -133,6 +134,8 @@ local SLOT_REACH = GEM_SIZE / 2 + SLOT_PAD
 local BARS_TOP = SLOT_REACH + BAR_FRAME + TIGHT
 local TILES_TOP = BARS_TOP + HEALTH + BARS_GAP + POWER + BAR_FRAME + TIGHT + SLOT_PAD
 local EDGE_H = TILES_TOP + TILE_SIZE / 2     -- box height
+-- Gap between the cooldowns and the cast bar's row under them. The plate's edge takes about 1 of it.
+L.APART = 5
 -- The sizes above, for other files.
 L.UNITS = {
 	BOX_W = BOX_W, BOX_IN = BOX_IN, GEM_SIZE = GEM_SIZE, GEM_GAP = GEM_GAP, SLOT_PAD = SLOT_PAD, SLOT_REACH = SLOT_REACH,
@@ -160,10 +163,10 @@ local ROWS = {
 		group = "screen" },
 	{ key = "display", frame = "PersonalResourceDisplayFrame", height = HEALTH + BARS_GAP + POWER, core = true, set = true, group = "screen" },
 	{ key = "buffs", frame = "BuffIconCooldownViewer", height = BUFF_BASE * BUFF / 100, items = true, viewer = "BuffIcon", size = BUFF,
-		gap = BUFF_GAP, leftward = true, fit = true, set = true, group = "screen" },
+		gap = BUFF_GAP, leftward = true, fit = true, set = true, group = "trackers" },
 	-- Keep `height` at TILE_SIZE, or saved layouts would count as out of date. The bars are drawn at BAR_H.
 	{ key = "bars", frame = "BuffBarCooldownViewer", height = TILE_SIZE, items = true, viewer = "BuffBar", bars = true,
-		size = BAR_H / BAR_TEMPLATE * 100, gap = BAR_GAP, shownOnly = true, set = true, group = "screen" },
+		size = BAR_H / BAR_TEMPLATE * 100, gap = BAR_GAP, shownOnly = true, set = true, group = "trackers" },
 }
 L.ROWS = ROWS
 -- The rows "Cooldowns in combat only" hides, by Edit Mode name.
@@ -197,7 +200,24 @@ end
 
 -- How many cooldowns you have for a row, for rows we haven't seen on screen yet. nil if the game can't say.
 -- Uses C_CooldownViewer because reading the settings window's data from an addon causes taint.
+-- Into.known holds the counts of the current frame (`at`: its GetTime()), because changing the layout plans many times in
+-- one frame. A count of 0 isn't stored, since the game's data may not be loaded yet.
+Into.known = { at = nil, counts = {} }
+do
+	local news = CreateFrame("Frame")
+	for _, event in ipairs({ "SPELLS_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "COOLDOWN_VIEWER_DATA_LOADED",
+		"COOLDOWN_VIEWER_TABLE_HOTFIXED", "COOLDOWN_VIEWER_SPELL_OVERRIDE_UPDATED" }) do
+		news:RegisterEvent(event)
+	end
+	news:SetScript("OnEvent", function() Into.known.at = nil end)
+end
 local function Known(key)
+	local known, at = Into.known, GetTime()
+	if known.at ~= at then
+		wipe(known.counts)
+		known.at = at
+	end
+	if known.counts[key] then return known.counts[key] end
 	local category = Enum.CooldownViewerCategory and Enum.CooldownViewerCategory[K.CATEGORIES[key]]
 	local api = _G.C_CooldownViewer
 	if not (category and api and api.GetCooldownViewerCategorySet and api.GetCooldownViewerCooldownInfo) then return nil end
@@ -211,6 +231,7 @@ local function Known(key)
 		local away = hidden and flags and not issecretvalue(flags) and bit.band(flags, hidden) ~= 0
 		if info and not away then count = count + 1 end
 	end
+	if count > 0 then known.counts[key] = count end
 	return count
 end
 
@@ -423,15 +444,15 @@ function L.BarsSide(now)
 end
 
 -- Whether the cast bar's row should be open: during a cast and briefly after it, in Edit Mode, and for a whole fight
--- when Swing.lua keeps the row open.
+-- when Swing.lua keeps the row open. live: leave out that last one, so true means the bar is on screen.
 -- IsShown isn't enough: the game's cast bar stays shown while it fades out.
-function L.Casting()
+function L.Casting(live)
 	local bar = _G.PlayerCastingBarFrame
 	if not bar then return false end
 	local box = Shy.HUD.Adopted(bar)
 	if box and Shy.HUD.Sampling(box) then return true end
 	if ns.Cockpit and ns.Cockpit.CastHeld and ns.Cockpit.CastHeld() then return true end
-	if ns.Swing and ns.Swing.HeldEmpty and ns.Swing.HeldEmpty() then return true end
+	if not live and ns.Swing and ns.Swing.HeldEmpty and ns.Swing.HeldEmpty() then return true end
 	local shown = bar:IsShown()
 	if issecretvalue(shown) or not shown then return false end
 	local manager = _G.EditModeManagerFrame
@@ -441,13 +462,6 @@ function L.Casting()
 		if not issecretvalue(on) and on then return true end
 	end
 	return false
-end
-
--- The pieces you've taken out. Empty while the cooldown manager is taken apart (Pieces.lua), so it keeps its full
--- shape with a place for each piece.
-local function Loose()
-	if ns.Pieces and ns.Pieces.Apart() then return {} end
-	return ns.char.loose
 end
 
 -- Two game settings decide what the cooldown manager can show: cooldownViewerEnabled for every cooldown row, and
@@ -467,18 +481,27 @@ local function SwitchedOn(cvar)
 	return C_CVar.GetCVarBool(cvar) == true
 end
 
--- Which pieces are in the cooldown manager: switched on, not taken out, and something your character has.
+-- The pieces that keep their room in the plan while they're out as "kept" (Pieces.lua).
+L.KEEPS = { essential = true, utility = true, stances = true, display = true, buffs = true }
+-- Which pieces are in the cooldown manager: switched on, not taken out, and something your character has. A "kept" piece
+-- counts too, so check ns.char.loose before drawing or placing one.
+local function In(key)
+	local loose = ns.char.loose[key]
+	return not loose or (loose == "kept" and L.KEEPS[key] == true)
+end
 function L.Present(now, into)
-	local loose = Loose()
+	local loose = ns.char.loose
 	local icons, display = SwitchedOn(K.VIEWER_CVAR), SwitchedOn(K.DISPLAY_CVAR)
 	local out = into or {}
-	out.gems = icons and L.RowOn("essential") and not loose.essential
-	out.utility = icons and L.RowOn("utility") and not loose.utility
-	out.stances = not loose.stances and (now.forms or 0) > 0
+	out.gems = icons and L.RowOn("essential") and In("essential")
+	out.utility = icons and L.RowOn("utility") and In("utility")
+	-- A layout can have a written place for the stance bar (Bare.Set). It's not in the cooldown manager then.
+	local set = ns.Places and ns.Places.For(now)
+	out.stances = In("stances") and (now.forms or 0) > 0 and not (set and set.stances)
 	out.tiles = out.utility or out.stances
-	out.display = display and not loose.display
+	out.display = display and In("display")
 	out.cast = not loose.cast and L.WasSeated("cast")
-	out.buffs = icons and L.RowOn("buffs") and not loose.buffs
+	out.buffs = icons and L.RowOn("buffs") and In("buffs")
 	out.bars = icons and L.RowOn("bars") and not loose.bars
 	out.blades = now.blades and true or false
 	out.swing = T.db.swing and not loose.swing and true or false
@@ -525,6 +548,62 @@ function Bare.Of(now, present)
 	if now.bare ~= nil and now.bareWant == want then return now.bare end
 	return want
 end
+-- Whether the plan uses the places that came after version 6.3.0: rows centered over the cast bar when the cooldown
+-- manager has no health and power, the stance bar's resting place, and a default position in the middle of the written
+-- place. ns.char.newPlaces is set when a layout is picked and for a character new to the addon. For the others nothing
+-- moves until they pick one. A picture of a layout (now.shipped) shows it as picking it would.
+local function NewPlaces(now) return now.shipped or ns.char.newPlaces or false end
+
+-- The stance bar's resting place (also the totem bar's): while the cooldown manager shows nothing, the bar is centered at
+-- the bottom of the cooldown manager's written place, with larger icons. It goes back to its place in the row when a
+-- cooldown row or a tracked buff shows, when a fight starts and in Edit Mode.
+-- The bar is protected and can't move in combat. PLAYER_REGEN_DISABLED is the last moment it can: Move.lua calls L.Fight
+-- and M.Sync there. `fight` stays set until the fight ends, so nothing in it changes the plan's `resting`.
+--   GROW   icon size, times the size in the cooldown manager
+local Rest = { fight = false, GROW = 1.25, ROWS = { "essential", "utility", "buffs" } }
+function L.Fight(on) Rest.fight = on end
+
+-- Whether the bar should be in its resting place now. now: the plan's input, with `present` and `bare` already set.
+function Rest.Wanted(now)
+	if not NewPlaces(now) then return false end
+	local loose = ns.char.loose
+	local stances = (now.forms or 0) > 0 and not loose.stances
+	if not stances and not (now.totems and not loose.totems and HasMultiCastActionBar()) then return false end
+	if not (ns.Places and ns.Places.For(now)) then return false end
+	-- With no cooldown rows at all it always rests. Bare.Held keeps `bare` the same through a fight.
+	if now.bare then return true end
+	if Rest.fight or InCombatLockdown() or Shy.HUD.IsUnlocked() then return false end
+	if now.present.display or now.swinging then return false end
+	for _, key in ipairs(Rest.ROWS) do
+		if now.shown[key] and not loose[key] then return false end
+	end
+	local points = now.blades and Shy.HUD.Find("shyrogue-combo")
+	return not (points and points:IsShown())
+end
+
+-- The resting place's sizes in pixels: { foot (its bottom), tile, gap, pitch }. m: the grid before any row is squeezed.
+function Rest.Grid(m, top)
+	local tile, gap, pitch = Rest.Pitch(m.tilePitch * Rest.GROW)
+	return { foot = top - L.Depth(m), tile = tile, gap = gap, pitch = pitch }
+end
+
+-- Puts the bar in its resting place in the plan `c`.
+function Rest.Set(c, now)
+	local at = c.rest
+	if not at then return end
+	local ppu, forms = c.ppu or 1, now.forms or 0
+	local wide = forms * at.pitch - at.gap
+	c.stancesLeft, c.stancesRow, c.totemsMiddle = floor(c.x * ppu - wide / 2 + 0.5) / ppu, at.foot / ppu, c.x
+	c.rects.stances = forms > 0 and { c.stancesLeft, c.stancesRow, c.stancesLeft + wide / ppu, c.stancesRow + at.tile / ppu } or nil
+	c.stancesOff = true
+	-- The cached plan's scales are shared, so change a copy.
+	local scales = {}
+	for key, scale in pairs(c.scales) do scales[key] = scale end
+	scales.stances = Rest.Scale(at.pitch) / ppu
+	scales.totems = scales.stances
+	c.scales = scales
+end
+
 -- Copies `present` without the cooldowns and stances.
 function Bare.Present(present)
 	local out = {}
@@ -539,10 +618,11 @@ function L.Style()
 	if not Console.STYLES[style] then return Console.STYLE end
 	-- Most layouts have no hard minimum, so the screen isn't measured for them. This runs thousands of times while a
 	-- layout changes.
-	local needs = Console.Needs(style)
+	local ruled = ns.Places.old
+	local needs = Console.Needs(style, ruled)
 	if not needs or not (needs.wide or needs.tall) then return style end
 	local wide, tall = UIParent:GetSize()
-	return Console.Fits(style, wide, tall, true) and style or Console.STYLE
+	return Console.Fits(style, wide, tall, true, ruled) and style or Console.STYLE
 end
 
 -- When we redesign a layout, characters already using it keep the old design. ns.char.designs has the design number
@@ -570,6 +650,15 @@ function Designs.Used(char)
 		Add(type(key) == "string" and key:match("^console:(.+)$"))
 	end
 	return used
+end
+-- Whether picking a layout gives its written places even to a character on the old rules (Before.lua): only if they never
+-- used it. Picking one they used brings back their version of it, with the rules that was made on.
+function Designs.Fresh(style)
+	return not (ns.char and Designs.Used(ns.char)[Console.Base(style)])
+end
+-- Whether picking a layout gives this character places that are worked out (Before.lua), for Console.Fits.
+function Designs.Ruled(style)
+	return ns.Places.old and not Designs.Fresh(style) or false
 end
 -- Your design number for a layout, or the newest if you've never used it.
 function Designs.Of(style)
@@ -635,13 +724,20 @@ end
 Shy:On("SHY_BARS", function()
 	if ns.char and ns.char.plate and ns.Move and ns.Move.Touch and not L.IsActive() then ns.Move.Touch() end
 end)
--- The top edge of the bottom action bars. 0 if none can be read.
+-- The classes with a pet bar, and that bar's height.
+Game.PETS, Game.PET = { HUNTER = true, WARLOCK = true }, 30
+-- The top edge of the bottom action bars. 0 if none can be read. Where ShyBars moved the pet bar out from under the chat,
+-- its row counts too for a class with a pet, whether you have one now or not.
 function Game.BarsTop()
 	local top = 0
 	for _, name in ipairs(Game.BARS) do
 		local frame = Game.Bar(name)
 		local t = frame and select(4, Console.Rect(frame))
 		if t then top = max(top, t) end
+	end
+	local bars = Shy.addons.Bars
+	if top > 0 and Game.PETS[select(2, UnitClass("player"))] and bars and bars.StanceStart and bars:StanceStart() then
+		top = top + BOTTOM_ACTION_BARS_SPACER_Y + Game.PET
 	end
 	local pad = Game.PadBlock()
 	if pad then top = max(top, pad[4]) end
@@ -783,13 +879,21 @@ function Game.Span(into)
 	return into
 end
 
--- Sets now.map, which the right column hangs under. In layouts that put the minimap elsewhere (Console.ROLE's `map`),
--- the real map moves to now.low and now.map becomes an empty stand-in as wide as the column.
+-- Where the minimap is: "low", "mid", "west" (see Console.ROLE's `map`), or false or nil for the top right. Written places
+-- decide by the map's point, so a layout without a role can have it anywhere too.
+function L.MapAt(now)
+	local at = ns.Places and ns.Places.MapAt(now)
+	if at ~= nil then return at end
+	local board = Console.ROLE[now.style]
+	return board and board.map
+end
+
+-- Sets now.map, which the right column hangs under. In layouts that put the minimap elsewhere (L.MapAt), the real map
+-- moves to now.low and now.map becomes an empty stand-in as wide as the column.
 -- Run it again whenever now.style changes.
 local function Mapped(now, spare)
 	local real = now.low or now.map
-	local board = Console.ROLE[now.style]
-	if board and board.map then
+	if L.MapAt(now) then
 		now.low = real
 		local head = Into.Sub(spare, "head")
 		head.width, head.height, head.pastRight, head.pastTop = Console.DECK, 0, 0, 0
@@ -899,8 +1003,12 @@ end
 local function Now(coming, spare)
 	local now = Into.Sub(spare, "now")
 	now.ours = L.OurBars()
-	local on2, on3 = MultiBar1_IsVisible(), MultiBar2_IsVisible()   -- MultiBarBottomLeft, MultiBarBottomRight
-	if now.ours then on2, on3 = Shy.Bars.On("bar2"), Shy.Bars.On("bar3") end
+	local on2, on3
+	if now.ours then
+		on2, on3 = Shy.Bars.On("bar2"), Shy.Bars.On("bar3")
+	else
+		on2, on3 = MultiBar1_IsVisible(), MultiBar2_IsVisible()   -- MultiBarBottomLeft, MultiBarBottomRight
+	end
 	now.bar2 = Coming(coming, "bar2", on2) and true or false
 	now.bar3 = Coming(coming, "bar3", on3) and true or false
 	now.chat = L.ChatReach()
@@ -925,7 +1033,7 @@ local function Now(coming, spare)
 	now.rise = now.plates + over + CLEAR
 	now.class = UnitClassBase("player")
 	now.totems = now.class == "SHAMAN"
-	now.blades = now.class == "ROGUE" and T.db.arrange and T.db.blades and not Loose().blades
+	now.blades = now.class == "ROGUE" and T.db.arrange and T.db.blades and not ns.char.loose.blades
 		and Shy.HUD.Find("shyrogue-combo") ~= nil
 	now.scale = L.Scale()   -- measurements below are divided by it
 	-- A druid's mana bar while shapeshifted: a third bar under health and power.
@@ -1018,8 +1126,8 @@ local function Now(coming, spare)
 			end
 		end
 	end
-	Mapped(now, spare)   -- again, now that the unit frames are measured
 	now.height = UIParent:GetHeight()
+	Mapped(now, spare)   -- again, now that the unit frames and the screen's height are measured
 	-- Screen pixels per UI unit. The cooldown manager is planned in whole pixels (L.Grid).
 	local _, physical = GetPhysicalScreenSize()
 	now.ppu = (physical and physical > 0 and now.height > 0) and physical / now.height or 1
@@ -1077,6 +1185,8 @@ local function Now(coming, spare)
 	now.present = L.Present(now, Into.Sub(spare, "present"))
 	now.bareWant = Bare.Want(now.present, now.wide)
 	now.bare = Bare.Held(now.bareWant, spare ~= nil)
+	-- Only for the screen now. A saved layout and the previews have the stance bar in the cooldown manager.
+	now.resting = spare ~= nil and Rest.Wanted(now) or false
 	now.rackRight, now.rackLeft = RackBars(coming)
 	local limits = Into.Sub(spare, "limits")
 	limits.chatWidth = Range(System.ChatFrame, Enum.EditModeChatFrameDisplayOnlySetting.Width, Into.Sub(spare, "chatWidth"))
@@ -1123,11 +1233,12 @@ end
 
 -- Placements
 
-local function BarSettings(size, spacing, more)
+-- under: round the size down to a step of its slider instead of to the nearest.
+local function BarSettings(size, spacing, more, under)
 	local out = more or {}
 	out[BarSetting.Orientation] = Enum.ActionBarOrientation.Horizontal
 	out[BarSetting.NumRows] = 1
-	out[BarSetting.IconSize] = Stored(System.ActionBar, BarSetting.IconSize, size)
+	out[BarSetting.IconSize] = Stored(System.ActionBar, BarSetting.IconSize, size, under)
 	out[BarSetting.IconPadding] = Stored(System.ActionBar, BarSetting.IconPadding, spacing)
 	return out
 end
@@ -1156,15 +1267,18 @@ do
 		return {
 			system = System.ActionBar, index = index, ours = true, gameBar = true,
 			place = function(g)
-				local apart = g.apart
-				if apart and apart.bar == row then return "BOTTOM", "BOTTOM", apart.x, apart.y end
+				local apart = g.aparts and g.aparts[row]
+				if apart then return "BOTTOM", "BOTTOM", apart.x, apart.y end
 				local below = RowUnder(g, row)
 				if below then return "BOTTOM", "BOTTOM", 0, g.rows[row] - g.rows[below], ROW_FRAMES[below], g.rows[row] end
 				return "BOTTOM", "BOTTOM", g.x or 0, g.rows[row]
 			end,
 			settings = function(g, now)
-				local out = BarSettings(Console.ICON, Console.SPACING, Twelve())
-				if g.apart and g.apart.bar == row then out[BarSetting.NumRows] = g.apart.lines end
+				-- A written size between two steps of the slider is rounded down, so the bar fits its room.
+				local out = BarSettings(g.icon or Console.ICON, Console.SPACING, Twelve(), true)
+				local apart = g.aparts and g.aparts[row]
+				if apart then out[BarSetting.NumRows] = apart.lines end
+				if row == "main" and g.columns then out[BarSetting.NumRows] = Console.BUTTONS / g.columns end
 				for setting, value in pairs(more or {}) do out[setting] = value end
 				if fades and now.barsShow ~= nil then out[BarSetting.VisibleSetting] = now.barsShow end
 				return out
@@ -1176,11 +1290,13 @@ end
 -- The entry for the pet bar: centred under the main bars, in every layout and for every class.
 -- since: the L.SHAPE version that added it, so an update can place it for older layouts.
 local function PetRow(index)
-	local pet = Console.PET
 	return {
 		system = System.ActionBar, index = index, ours = true, since = L.SINCE.pet,
 		place = function(g) return "BOTTOM", "BOTTOM", (g.pet.left + g.pet.right) / 2, g.petRow end,
-		settings = function() return BarSettings(pet.row.icon, pet.row.spacing) end,
+		settings = function(g)
+			local row = g.petBar or Console.PET.row
+			return BarSettings(row.icon, row.spacing)
+		end,
 	}
 end
 
@@ -1243,6 +1359,7 @@ function L.Grid(now, k)
 	local function Px(units) return max(1, Round(units * s)) end
 	local m = { ppu = ppu, k = k, s = s }
 	m.pad, m.tight, m.clear, m.slot, m.frame, m.rib = Px(PAD_IN), Px(TIGHT), Px(CLEAR), Px(SLOT_PAD), Px(BAR_FRAME), Px(RIB)
+	m.apart = Px(L.APART)
 	local G = L.GRID
 	local fifth = max(G.fifthLeast, Round(G.fifth * s))
 	m.displayW, m.health, m.power = DISPLAY_W * fifth / G.fifth, HEALTH * fifth / G.fifth, POWER * fifth / G.fifth
@@ -1266,6 +1383,16 @@ function L.Grid(now, k)
 		bars = m.barH / (BAR_H * ppu), blades = m.bladesH / BLADES_H / ppu, cast = k,
 	}
 	return m
+end
+
+-- For Rest: a stance bar's icon size, gap and pitch in whole pixels, and the frame scale that gives that pitch.
+function Rest.Pitch(pitch) return Pitch(TILE_SIZE, TILE_GAP, Round(pitch)) end
+function Rest.Scale(pitch) return pitch / (TILE_SIZE + TILE_GAP) end
+
+-- The height of a whole cooldown manager below its top, in pixels (Vessel.Drop).
+function L.Depth(m)
+	local bars = m.health + m.seam + m.power + (UnitClassBase("player") == "DRUID" and m.seam + m.power or 0)
+	return m.gem + m.tight + 2 * m.frame + bars + m.tight + m.tile + m.slot + m.seam + m.castH
 end
 
 -- For "gem", "tile" or "buff": the icon size, the gap, and the pieces that use it.
@@ -1327,7 +1454,10 @@ end
 function L.Begin(now, top)
 	local m = L.Grid(now)
 	local c = { m = m }
-	c.x = Round((T.db.cockpitX or 0) * m.ppu)
+	-- Where you dragged it, or the middle of its written place, which isn't always the middle of the screen.
+	local x, set = T.db.cockpitX or 0, ns.Places and ns.Places.For(now)
+	if x == T.defaults.cockpitX and set and NewPlaces(now) then x = (set.cooldowns[1] + set.cooldowns[3]) / 2 end
+	c.x = Round(x * m.ppu)
 	c.top = Round((top or floor(now.height * T.db.cockpit / 100 + 0.5)) * m.ppu)
 	c.present = now.present or L.Present(now)
 	c.bare = Bare.Of(now, c.present) or nil
@@ -1390,7 +1520,7 @@ function L.Lines(c, now, fit)
 	local forms = now.forms or 0
 	c.stanceWidth = (present.stances and forms > 0 and now.shown.stances ~= false) and (forms * m.tilePitch - m.tileGap) or 0
 	local room = (present.utility and utilityAcross > 0) and (utilityAcross * m.tilePitch - m.tileGap) or 0
-	r.utility = shown.utility ~= false and room or 0
+	r.utility, r.utilityRoom = shown.utility ~= false and room or 0, room
 	r.tilesTall = (room > 0 and utilityDown or 1) * m.tilePitch - m.tileGap
 	local function Both(utility) return c.stanceWidth + utility + ((c.stanceWidth > 0 and utility > 0) and m.clear or 0) end
 	r.tilesW, r.tilesRoom = Both(r.utility), Both(room)
@@ -1446,6 +1576,9 @@ function L.Finish(c, r, box, blades)
 	local stances = c.stanceWidth > 0 and { c.stancesLeft, c.row, c.stancesLeft + c.stanceWidth, c.row + m.tile } or nil
 	local tl = (stances and r.utility == 0) and stances[1] or c.utilityLeft
 	local tr = stances and stances[3] or tilesRight
+	local tilesTop = c.row + m.tile
+	-- With the utility cooldowns on top, `tiles` goes round them only.
+	if c.swapped then tl, tr, tilesBottom, tilesTop = c.utilityLeft, tilesRight, ub, ub + max(r.tilesTall, m.tile) end
 	c.rects = {
 		box = box,
 		gems = { c.gemsLeft - s, c.gems - s, c.gemsLeft + r.gemsWide + s, c.gems + r.gemsTall + s },
@@ -1453,7 +1586,7 @@ function L.Finish(c, r, box, blades)
 		display = { c.displayLeft, c.bars, c.displayLeft + m.displayW, c.bars + r.displayH },
 		stances = stances,
 		utility = { c.utilityLeft, ub, tilesRight, ub + max(r.tilesTall, m.tile) },
-		tiles = { tl - s, tilesBottom - s, tr + s, c.row + m.tile + s },
+		tiles = { tl - s, tilesBottom - s, tr + s, tilesTop + s },
 		buffs = { c.buffsRight - r.buffsWide, c.buffs, c.buffsRight, c.buffs + r.buffH },
 	}
 	local F, H = m.frame, m.castH
@@ -1462,7 +1595,7 @@ function L.Finish(c, r, box, blades)
 	local joined = c.castJoin and present.display
 	-- The hand row's top, and how much taller the plate gets when it opens.
 	local top = joined and (c.bars - m.seam) or (c.blockTop - F)
-	local grow = joined and (m.seam + H) or (H + 2 * F + m.tight)
+	local grow = c.held and 0 or joined and (m.seam + H) or (H + 2 * F + m.tight)
 	c.castIn = joined and "block" or "own"
 	c.cast = top - H
 	c.castLeft = bl + F + H + m.seam
@@ -1471,21 +1604,21 @@ function L.Finish(c, r, box, blades)
 	c.rects.cast = { bl, c.cast - F, br, joined and top or (top + F) }
 	-- The swing timer: weapon icon, then the bar. With two weapons the off hand mirrors it from the right end.
 	if present.swing then
-		local il, ir, y0, y1, seam = bl + F, br - F, c.cast, c.cast + H, m.seam
-		local hand = { icons = { { il, y0, il + H, y1 } }, bars = {}, seams = { { il + H, y0, c.castLeft, y1 } } }
+		local il, ir, y0, y1, seam, left = bl + F, br - F, c.cast, c.cast + H, m.seam, c.castLeft
+		local hand = { icons = { { il, y0, il + H, y1 } }, bars = {}, seams = { { il + H, y0, left, y1 } } }
 		if r.hands == 2 then
 			-- Both bars stay the same width. An odd pixel goes in the gap between them.
-			local inner = ir - H - seam - c.castLeft
-			local left = Half(inner - seam)
-			local gap = inner - 2 * left
-			local mid = c.castLeft + left
-			hand.bars[1] = { c.castLeft, y0, mid, y1 }
+			local inner = ir - H - seam - left
+			local wide = Half(inner - seam)
+			local gap = inner - 2 * wide
+			local mid = left + wide
+			hand.bars[1] = { left, y0, mid, y1 }
 			hand.bars[2] = { mid + gap, y0, ir - H - seam, y1 }
 			hand.seams[2] = { mid, y0, mid + gap, y1 }
 			hand.seams[3] = { ir - H - seam, y0, ir - H, y1 }
 			hand.icons[2] = { ir - H, y0, ir, y1 }
 		else
-			hand.bars[1] = { c.castLeft, y0, ir, y1 }
+			hand.bars[1] = { left, y0, ir, y1 }
 		end
 		c.hand = hand
 		c.rects.swing = { il, y0, ir, y1 }
@@ -1506,59 +1639,96 @@ end
 --   middle       health and power, then the cast bar or swing timer
 --   bottom row   utility cooldowns on the left; stances or totems on the right, with a rogue's tracked buffs beside them
 -- The top and bottom rows sit half outside the plate. The plate's width never changes.
+-- Without health and power (`held`) the hand row is under both rows instead, and only it gets a plate (Cockpit.lua). It
+-- keeps its room while it's closed, so no icon moves when a cast starts or ends. The cooldowns are centered over it,
+-- unless something at the row's right end needs the room. Without NewPlaces(now) the hand row is between the two rows, and
+-- both start at the left end, as in version 6.3.0.
 -- Tracked buffs that don't fit beside their neighbours shrink a little, then move to a separate row on top. They come
 -- and go during a fight, so they never change the plate's shape.
+-- With T.db.rowOrder on "utility" (c.swapped) the essential and the utility cooldowns swap rows. A second row of utility
+-- cooldowns reaches up from the top row then, instead of hanging below the bottom row.
 function L.Seated(now, top)
 	local c, m = L.Begin(now, top)
+	local rest = now.resting and Rest.Grid(m, c.top) or nil
+	c.rest = rest
 	local present = c.present
 	local P, G, CL = m.pad, m.tight, m.clear
 	local W = m.displayW + 2 * m.frame
 	local cl = c.x - W / 2
 	local cr = cl + W
+	local forms = now.forms or 0
+	local swapped = T.db.rowOrder == "utility"
+	c.swapped = swapped or nil
 	-- What tracked buffs share a row with, so they can be centred beside it.
-	local beside = now.blades and "tile" or "gem"
-	local fit = { tiles = W, buffs = W, gems = W - (now.blades and (m.bladesW + 2 * m.slot + CL) or 0) }
+	local beside = (now.blades and true or false) ~= swapped and "tile" or "gem"
+	local bladesRoom = now.blades and (m.bladesW + 2 * m.slot + CL) or 0
+	local fit = { tiles = W, buffs = W, gems = W - bladesRoom }
+	if swapped then
+		fit.tiles = W - bladesRoom
+		fit.gems = W - ((present.stances and forms > 0) and (forms * m.tilePitch - m.tileGap + CL) or 0)
+	end
 	local r = L.Lines(c, now, fit)
 	L.Even(m, "buff", m[beside])
 	r = L.Lines(c, now, fit)
 	-- Tracked buffs that don't fit beside the essential cooldowns (or in a rogue's bottom row) get a separate row.
 	local taken = r.blades and r.tilesRoom or (present.gems and r.gemsWide or 0)
+	if swapped then
+		taken = r.utilityRoom
+		if r.blades then
+			local gems = present.gems and r.gemsWide or 0
+			taken = gems + c.stanceWidth + ((gems > 0 and c.stanceWidth > 0) and CL or 0)
+		end
+	end
 	local room = W - taken - (taken > 0 and CL or 0)
 	local share = r.buffsUp and (c.buffsSpan <= room or L.Squeeze(m, "buff", r.count, room, L.SQUEEZE.share, m[beside]))
 	if share then r = L.Lines(c, now, fit) end
 	local topShare, footShare = share and not r.blades, share and r.blades
 	local own = r.buffsUp and not share
+	local centered = NewPlaces(now)
+	local held = centered and not present.display and (present.cast or present.swing) and (present.gems or present.tiles) and true or false
+	-- Whether the cooldowns in the top and the bottom row are centered. Tracked buffs at the right end have to fit beside
+	-- them.
+	local middle = held and not r.blades and (not topShare or c.buffsSpan <= Half(W - (swapped and r.utilityRoom or r.gemsWide)) - CL)
+	local middleFoot = held and not r.blades and forms == 0 and not now.totems
+	-- How far the box reaches past the rows while `held`. With the tracked bars joined to it a plate is drawn there.
+	local rim = present.bars and P or m.seam
 	local left, right = cl - P, cr + P
 	-- Top row. `band` is its height with everything in it, `shows` only what's up now and not counting buffs. The plate's
 	-- edge follows `shows`.
-	local band = max(present.gems and m.gem or 0, topShare and r.buffH or 0, r.blades and r.bladesH or 0)
-	local shows = max(r.gems and m.gem or 0, r.blades and r.bladesH or 0)
+	-- topH: the height of its cooldowns' icons. topOn, topUp: whether it has cooldowns, and whether they show now.
+	local topH, topOn, topUp = m.gem, present.gems, r.gems
+	if swapped then topH, topOn, topUp = m.tile, present.utility and r.utilityRoom > 0, r.utility > 0 end
+	local band = max(topOn and topH or 0, topShare and r.buffH or 0, r.blades and r.bladesH or 0)
+	local shows = max(topUp and topH or 0, r.blades and r.bladesH or 0)
 	local y, edge, blades = c.top, nil, nil
-	c.gemsLeft, c.gems = cl, y - m.gem
+	c.gemsLeft, c.gems = middle and c.x - Half(r.gemsWide) or cl, y - m.gem
+	local upper = y - topH   -- the bottom of the top row's cooldowns
 	c.buffsIn, c.buffsRight, c.buffs = "top", cr, c.top
 	if band > 0 then
 		local foot = y - band
 		if shows > 0 then edge = y - Half(band) end
-		c.gems = foot + Half(band - m.gem)
+		upper = foot + Half(band - topH)
+		c.gems = upper
 		if r.blades then
 			c.blades = cr - m.slot
 			local by = foot + Half(band - m.bladesH)
 			blades = { c.blades - m.bladesW, by, c.blades, by + m.bladesH }
 		end
 		if topShare then c.buffs = foot + Half(band - r.buffH) end
-		y = foot - G
+		y = foot - (held and m.gemGap or G)
 	end
 	if band == 0 then y = y - P end
 	edge = edge or (y + P)
 	-- Buffs in a separate row go above everything. The gap leaves room for the glow around a ready cooldown.
-	local stand = r.gems and (c.gems + r.gemsTall) or (shows > 0 and c.top or edge)
+	local stand = topUp and (upper + (swapped and max(r.tilesTall, m.tile) or r.gemsTall)) or (shows > 0 and c.top or edge)
+	if held and shows > 0 then edge = max(stand, blades and blades[4] or stand) + rim end
 	if own then c.buffsIn, c.buffs = "above", stand + CL end
 	local blockTop = y
 	y = L.Stand(c, r, y)
 	c.blockTop = blockTop
 	-- Make room for the hand row while it's open.
 	c.castJoin = present.display
-	if r.open then
+	if r.open and not held then
 		y = y - (c.castJoin and (m.seam + m.castH) or (m.castH + 2 * m.frame))
 		c.grown = true
 	end
@@ -1567,12 +1737,20 @@ function L.Seated(now, top)
 	local first = m.tile
 	local hang = (present.tiles and r.tilesRoom > 0) and L.Hang(m, r.tilesTall) or 0
 	local ride = (present.tiles and r.tilesRoom > 0) and first or 0
-	local footH = max(ride, footShare and r.buffH or 0)
 	local footShows = (present.tiles and r.tilesW > 0) and first or 0
+	if swapped then
+		local stances = c.stanceWidth > 0 and first or 0
+		hang, ride, footShows = 0, max(present.gems and m.gem or 0, stances), max(r.gems and m.gem or 0, stances)
+	end
+	local footH = max(ride, footShare and r.buffH or 0)
 	local hug = (y ~= blockTop and y + G or y) - P   -- the plate's bottom when there's no bottom row
 	-- Placed by how many stances you have, shown or not, so the stance bar is in the right place when it appears.
-	local forms = now.forms or 0
-	c.utilityLeft = cl
+	c.utilityLeft = middleFoot and c.x - Half(r.tilesRoom) or cl
+	if swapped then
+		c.utilityLeft = middle and c.x - Half(r.utilityRoom) or cl
+		c.gemsLeft = middleFoot and c.x - Half(r.gemsWide) or cl
+		c.gems = footH > 0 and (y - footH + Half(footH - m.gem)) or (y - m.gem)
+	end
 	c.stancesLeft = cr - max(c.stanceWidth, forms > 0 and (forms * m.tilePitch - m.tileGap) or 0)
 	c.totemsRight = cr
 	if footH > 0 then
@@ -1583,12 +1761,22 @@ function L.Seated(now, top)
 			c.buffs = y - footH + Half(footH - r.buffH)
 		end
 		c.foot = footShows > 0 and (y - Half(footH)) or hug
-		c.hangs = (footShows > 0 or footShare or hang > 0) and (y - footH - hang) or nil
+		-- A hidden row counts too, so hiding or showing it moves nothing here.
+		c.hangs = (centered or footShows > 0 or footShare or hang > 0) and (y - footH - hang) or nil
 	else
 		c.row = y - m.tile
 		c.foot = hug
 	end
-	c.utilityRow = c.row - hang
+	c.utilityRow = swapped and upper or c.row - hang
+	if held then
+		c.held, c.grown, c.rim = true, true, rim
+		c.blockTop = (footH > 0 and y - footH - hang or y + m.gemGap) - m.apart
+		c.foot = c.blockTop - m.castH - 2 * m.frame - rim
+		-- A cast outside a fight shows over the stance bar's resting place.
+		local lift = rest and max(0, rest.foot + rest.tile + G - c.foot) or 0
+		c.blockTop, c.foot = c.blockTop + lift, c.foot + lift
+		c.hangs = c.foot
+	end
 	-- Buffs count here even when none are up, so what's above doesn't move.
 	c.above = max(stand, (own or topShare) and (c.buffs + r.buffH) or stand) + CL
 	c.shows = { gems = r.gems, utility = r.utility > 0, buffs = r.buffsUp }
@@ -1729,8 +1917,8 @@ end
 -- Converts a plan from pixels to UI units. A new position or size in the plan has to be listed here.
 local PLACED = { "x", "top", "gemsLeft", "blades", "utilityLeft", "stancesLeft", "totemsRight", "castLeft", "buffsRight",
 	"displayLeft", "barsLeft", "gems", "bars", "row", "utilityRow", "cast", "castFoot", "restFoot", "low", "hangs", "above",
-	"buffs", "foot", "barsFoot", "barsPad", "castWidth", "castHeight", "castSide", "castGap", "buffsSpan", "stanceWidth" }
-local MEASURES = { "pad", "tight", "clear", "slot", "frame", "rib", "seam", "displayW", "health", "power", "gem", "gemGap",
+	"buffs", "foot", "rim", "barsFoot", "barsPad", "castWidth", "castHeight", "castSide", "castGap", "buffsSpan", "stanceWidth" }
+local MEASURES = { "pad", "tight", "apart", "clear", "slot", "frame", "rib", "seam", "displayW", "health", "power", "gem", "gemGap",
 	"tile", "tileGap", "buff", "buffGap", "bladesW", "bladesH", "barW", "barH", "barGap", "cell", "castH" }
 function L.Units(c)
 	local px = c.m
@@ -1814,8 +2002,7 @@ end
 -- cast row open. A druid's has the mana bar shown in forms too. Doesn't depend on which rows show now.
 function Vessel.Drop(now)
 	local m = L.Grid(now)
-	local bars = m.health + m.seam + m.power + (UnitClassBase("player") == "DRUID" and m.seam + m.power or 0)
-	return (m.gem + m.tight + 2 * m.frame + bars + m.tight + m.tile + m.slot + m.seam + m.castH) / m.ppu
+	return L.Depth(m) / m.ppu
 end
 
 -- With no cooldowns shown, puts the stance bar on top of the action bars at the left end, and totems at the right.
@@ -1846,6 +2033,19 @@ function Bare.Lip(c, now)
 	c.stancesLeft, c.stancesRow, c.totemsRight = Snap(left), row, Snap(right)
 	c.rects.stances = forms > 0 and { c.stancesLeft, row, c.stancesLeft + forms * (m.tile + m.tileGap) - m.tileGap, row + m.tile }
 		or nil
+	c.stancesOff = true
+end
+-- Puts the stance bar, or a shaman's totems, in the place `at` that a layout has for it, whatever the cooldown manager
+-- shows. side: "right" lines the stances up with the place's right edge, "middle" centers them, otherwise the left one.
+-- c.stancesOff: the stance bar isn't on the cooldown manager's plate. Bare.Lip sets it too.
+function Bare.Set(c, now, at, side)
+	local ppu, m, forms = c.ppu or 1, c.m, now.forms or 0
+	local function Snap(v) return Round(v * ppu) / ppu end
+	local wide = forms * (m.tile + m.tileGap) - m.tileGap
+	local left = side == "right" and at[3] - wide or side == "middle" and (at[1] + at[3] - wide) / 2 or at[1]
+	c.stancesLeft, c.stancesRow, c.totemsRight = Snap(left), Snap(at[2]), Snap(at[3])
+	c.rects.stances = forms > 0 and { c.stancesLeft, c.stancesRow, c.stancesLeft + wide, c.stancesRow + m.tile } or nil
+	c.stancesOff = true
 end
 
 -- The cache for the current plan. L.Plan measures the screen each time and only plans again if something changed.
@@ -1856,7 +2056,7 @@ end
 --   gen         goes up whenever the plan or anything it depends on changes
 local Kept = { out = {}, look = {}, n = 0, held = {}, DEEP = 6, spare = {}, top = {}, NONE = {} }
 -- The Kept.Outside entries that change the cooldown manager itself, by index. Keep in step with Kept.Outside.
-Kept.VESSEL = { 7, 8, 14, 15, 16, 17, 18 }
+Kept.VESSEL = { 7, 8, 14, 15, 16, 17 }
 
 -- Only plans for the current screen are cached, not previews.
 function Vessel.Keeps(now)
@@ -1955,10 +2155,9 @@ function Kept.Outside(into)
 	into[9], into[10] = strip and strip[1] or false, strip and strip[2] or false
 	into[11], into[12] = stand and stand[1] or false, stand and stand[2] or false
 	into[13] = C_CVar.GetCVarBool("showSwingTimer") and true or false
-	into[14] = ns.Pieces ~= nil and ns.Pieces.Apart() and true or false
 	local flap = ns.Cockpit and ns.Cockpit.flap
-	into[15], into[16], into[17], into[18] = Shy.UI.LookBorder(flap and flap.shyLook)
-	n = 18
+	into[14], into[15], into[16], into[17] = Shy.UI.LookBorder(flap and flap.shyLook)
+	n = 17
 	local top = Shy.Top and Shy.Top.Plan and Shy.Top.Plan(true, Kept.top)
 	for _, each in ipairs(top or Kept.NONE) do
 		into[n + 1], into[n + 2], into[n + 3] = each.y, each.width, each.height
@@ -2064,7 +2263,7 @@ end
 
 function Kept.Forget()
 	Kept.now, Kept.seen, Kept.g, Kept.c, Kept.fight, Kept.was, Kept.n = nil, nil, nil, nil, nil, nil, 0
-	Kept.shown, Kept.shownOf = nil, nil
+	Kept.shown, Kept.shownOf, Kept.room = nil, nil, nil
 	Kept.presets.list = nil
 	Vessel.Forget()
 	Console.kept.now, Console.kept.g = nil, nil
@@ -2083,7 +2282,14 @@ local function Cockpit(now, top)
 		if not top and T.db.cockpit == T.defaults.cockpit then top = set.cooldowns[2] + Vessel.Drop(now) end
 		local c = Vessel.Made(now, top)
 		c.set = set
-		if c.bare then Bare.Lip(c, now) end
+		if c.bare then
+			Bare.Lip(c, now)
+			-- Centered in the cooldown manager's place, which is free then. The left end of the bars isn't: the focus frame
+			-- or the player frame is over it in many layouts.
+			if NewPlaces(now) then Bare.Set(c, now, { set.cooldowns[1], c.stancesRow, set.cooldowns[3] }, "middle") end
+		end
+		if set.stances then Bare.Set(c, now, set.stances, set.stances.side) end
+		if now.resting then Rest.Set(c, now) end
 		if c.rects.barsWing and (Console.ROLES[now.style] or not T.db.joined) then
 			local grow = set.tracked.grow
 			L.Home(c, L.Moved(set.tracked, now, grow), grow)
@@ -2172,8 +2378,9 @@ function L.Shown(now, all)
 	for key in pairs(HIDES) do
 		if (now.wide or {})[key] then shown[key] = true end
 	end
-	-- `fight` stops Cockpit from calling L.Fighting again.
-	local view = setmetatable({ shown = shown, casting = all and true or nil, fight = true }, { __index = now })
+	-- `fight` stops Cockpit from calling L.Fighting again. With no cooldown rows the stance bar rests in a fight too.
+	local view = setmetatable({ shown = shown, casting = all and true or nil, fight = true,
+		resting = now.bare and now.resting or false }, { __index = now })
 	Kept.views[view] = now
 	return view
 end
@@ -2188,6 +2395,7 @@ local function Seat(key, c)
 	if key == "essential" then return "BOTTOMLEFT", c.gemsLeft, c.gems end
 	if key == "stances" then return "BOTTOMLEFT", c.stancesLeft or c.displayLeft, c.stancesRow or c.row end
 	if key == "utility" then return "BOTTOMLEFT", c.utilityLeft, c.utilityRow or c.row end
+	if key == "totems" and c.totemsMiddle then return "BOTTOM", c.totemsMiddle, c.stancesRow end
 	if key == "totems" then return "BOTTOMRIGHT", c.totemsRight or (c.displayLeft + DISPLAY_W), c.stancesRow or c.row end
 	if key == "cast" then return "BOTTOMLEFT", c.castLeft, c.cast end
 	if key == "buffs" then return "BOTTOMRIGHT", c.buffsRight, c.buffs end   -- they grow leftward
@@ -2238,6 +2446,70 @@ function L.Cockpit(now)
 	return pass.c
 end
 L.BOX = { w = BOX_W, h = EDGE_H }
+
+-- The least number of icons L.FullRoom makes room for in each row. With 8 essential cooldowns the tracked buffs no longer
+-- fit beside them and get a separate row above.
+L.FULL = { essential = 8, utility = 8, buffs = 3 }
+
+-- A view of `now` with every switched-on row showing and the cast bar's row open.
+-- least: the fewest icons per row (L.FULL), or nil for the ones the character has.
+local function Filled(now, least)
+	local wide = setmetatable({}, { __index = now.wide })
+	local tall = setmetatable({}, { __index = now.tall })
+	local count = setmetatable({}, { __index = now.count })
+	for _, def in ipairs(ROWS) do
+		if least and HIDES[def.key] then
+			local n = max(count[def.key] or 0, least[def.key])
+			local gap, limit = def.gap or TILE_GAP, def.limit
+			local pitch = def.height + gap
+			wide[def.key] = min(n, limit) * pitch - gap
+			tall[def.key] = math.ceil(n / limit) * pitch - gap
+			count[def.key] = n
+		elseif def.key == "bars" and (now.barsTracked or 0) > 0 then
+			wide.bars, count.bars = wide.bars or BAR, now.barsTracked
+		end
+	end
+	local alt = now.class == "DRUID" and now.present.display and BARS_GAP + POWER or now.altH
+	return setmetatable({ wide = wide, tall = tall, count = count, shown = {}, casting = true, swinging = true, fight = true, resting = false,
+		altH = alt, tracked = max(now.tracked or 0, least and least.buffs or 0) }, { __index = now })
+end
+
+-- The rect the cooldown manager can fill at its present place and settings: every joined part that is switched on, full
+-- rows (L.FULL, or more if the character has more), all tracked buffs up and the cast bar's row open. Edit Mode uses it
+-- for the outline. It doesn't depend on what shows now, and no piece is placed by it.
+-- now, c: the plan's input and the plan (L.Plan, L.Cockpit). Returns left, bottom, right, top: x from the screen's
+-- middle, y from its bottom.
+function L.FullRoom(now, c)
+	local kept = Kept.room
+	-- Kept.gen changes with every setting and part the room depends on.
+	if kept and now == Kept.now and kept.now == now and kept.gen == Kept.gen and kept.top == c.top then
+		return kept[1], kept[2], kept[3], kept[4]
+	end
+	local loose = ns.char.loose
+	local box = c.rects.box
+	local l, b, r, t = box[1], box[2], box[3], box[4]
+	local function Add(x1, y1, x2, y2) l, b, r, t = min(l, x1), min(b, y1), max(r, x2), max(t, y2) end
+	local function AddRect(rect) if rect then Add(rect[1], rect[2], rect[3], rect[4]) end end
+	-- Twice, because full rows can get smaller icons (L.Squeeze) than the character's rows, and are less tall then.
+	for i = 1, 2 do
+		local f = Vessel.Make(Filled(now, i == 2 and L.FULL or nil), c.top)
+		local on, rects = f.present, f.rects
+		AddRect(rects.box)
+		Add(rects.box[1], f.low, rects.box[3], rects.box[4])
+		if on.gems and not loose.essential then AddRect(rects.gems) end
+		if on.utility and not loose.utility then AddRect(rects.utility) end
+		if not c.stancesOff and not loose.stances then AddRect(rects.stances) end
+		if on.display and not loose.display then AddRect(rects.display) end
+		if on.cast or on.swing then AddRect(rects.cast) end
+		if on.buffs and not loose.buffs and f.buffsSpan > 0 then
+			Add(f.buffsRight - f.buffsSpan, f.buffs, f.buffsRight, f.buffs + f.m.buff)
+		end
+		AddRect(rects.blades)
+		if on.bars and not c.barsApart and ((now.barsTracked or 0) > 0 or now.shown.bars) then AddRect(rects.barsWing) end
+	end
+	if now == Kept.now then Kept.room = { l, b, r, t, now = now, gen = Kept.gen, top = c.top } end
+	return l, b, r, t
+end
 L.BARS = { health = HEALTH, power = POWER, gap = BARS_GAP }
 -- Edit Mode settings for the tracked bars. Icon size scales the whole bar down to BAR_H, and the width scale undoes that
 -- for the width. The game takes 4 off the padding.
@@ -2313,6 +2585,29 @@ end
 
 local Viewer = Enum.EditModeCooldownViewerSetting
 local Display = Enum.EditModePersonalResourceDisplaySetting
+
+-- The Edit Mode settings that our layout sets for a piece of the cooldown manager, by key: { [setting] = true }. The next
+-- save would undo a change to one of them, so Edit Mode leaves them out of the piece's panel (`hidesRow` in Move.lua).
+do
+	local function Set(from, names)
+		local out = {}
+		for _, name in ipairs(names) do
+			local setting = from and from[name]
+			if setting ~= nil then out[setting] = true end
+		end
+		return out
+	end
+	local row = Set(Viewer, { "Orientation", "IconSize", "IconPadding", "IconDirection", "IconLimit", "VisibleSetting" })
+	-- Tracked buffs have no limit in our layout. Move.lua hides it only while they're joined, in one line.
+	local buffs = Set(Viewer, { "Orientation", "IconSize", "IconPadding", "IconDirection", "VisibleSetting" })
+	L.WRITES = {
+		essential = row, utility = row, buffs = buffs,
+		bars = Set(Viewer, { "Orientation", "IconSize", "IconPadding", "IconDirection", "VisibleSetting", "BarWidthScale", "BarContent" }),
+		display = Set(Display, { "BarWidth", "HealthBarHeight", "PowerBarHeight", "Padding", "ShowBarText", "HideClassInfo", "HideAltPower" }),
+		cast = Set(Enum.EditModeCastBarSetting, { "BarSize" }),
+		stances = Set(BarSetting, { "Orientation", "NumRows", "IconSize", "IconPadding" }),
+	}
+end
 
 -- A row of the cooldown manager. bar: the index of the stance or possess bar.
 local function Seated(key, bar)
@@ -2410,11 +2705,12 @@ local function Rack(side)
 			return side > 0 and "BOTTOMLEFT" or "BOTTOMRIGHT", "BOTTOM", slot[1], slot[2]
 		end,
 		settings = function(g)
+			local shape = Console.RackShape(g.rack, side)
 			return {
-				[BarSetting.Orientation] = g.rack.flat and Enum.ActionBarOrientation.Horizontal or Enum.ActionBarOrientation.Vertical,
-				[BarSetting.NumRows] = g.rack.lines,   -- on a vertical bar, "rows" are columns
-				[BarSetting.NumIcons] = Stored(System.ActionBar, BarSetting.NumIcons, g.rack.icons),
-				[BarSetting.IconSize] = Stored(System.ActionBar, BarSetting.IconSize, g.rack.percent),
+				[BarSetting.Orientation] = shape.flat and Enum.ActionBarOrientation.Horizontal or Enum.ActionBarOrientation.Vertical,
+				[BarSetting.NumRows] = shape.lines,   -- on a vertical bar, "rows" are columns
+				[BarSetting.NumIcons] = Stored(System.ActionBar, BarSetting.NumIcons, shape.icons),
+				[BarSetting.IconSize] = Stored(System.ActionBar, BarSetting.IconSize, shape.percent, true),
 				[BarSetting.IconPadding] = Stored(System.ActionBar, BarSetting.IconPadding, Console.SPACING),
 			}
 		end,
@@ -2437,9 +2733,20 @@ local function GroupAt(g, now)
 	return "TOPLEFT", "TOPLEFT", CORNER + Console.RAID_TAB + Console.SEAM, -CORNER - (now.topStack or 0)
 end
 
--- The menu and bags inside the menu's box (Console.Column), which has a written place.
+-- The menu and bags inside the menu's box (Console.Column), which has a written place and width.
+local menuNow = { map = {} }   -- reused; the rest is read from menuNow.from
+setmetatable(menuNow, { __index = function(self, key)
+	local from = rawget(self, "from")
+	return from and from[key]
+end })
 function L.MenuRows(g, now)
-	return Console.Column(now, g.set and g.set.menu[4] + Console.SEAM or nil)
+	if not g.set then return Console.Column(now, nil) end
+	menuNow.from, menuNow.map.width, menuNow.map.height = now, g.set.menu.w, now.map.height
+	local menu = g.set.menu
+	local column = Console.Column(menuNow, menu[4] + Console.SEAM)
+	-- Under the quests, the open menu ends at its written foot. Edit Mode saves the rows of the open one.
+	local over = column.tray and ns.Places.MenuBelow(g.set) and menu[2] - column.tray[2] or 0
+	return over > 0 and Console.Column(menuNow, menu[4] + Console.SEAM + over) or column
 end
 
 -- The boss frames' top right corner, from the screen's top right, and their scale.
@@ -2624,9 +2931,27 @@ local PLACES = {
 	-- Raid frames, and the game's party frames while you use those.
 	{
 		system = System.UnitFrame, index = Enum.EditModeUnitFrameSystemIndices.Raid, ours = true,
-		place = function(g, now) return GroupAt(g, now) end,
+		place = function(g, now)
+			local room = g.set and g.set.gameraid
+			if not room then return GroupAt(g, now) end
+			if room.foot == 1 then return "BOTTOMLEFT", "BOTTOMLEFT", room[1] + now.screen / 2, room[2] end
+			return "TOPLEFT", "TOPLEFT", room[1] + now.screen / 2, room[4] - now.height
+		end,
 		settings = function(g, now)
 			local U = Enum.EditModeUnitFrameSetting
+			local room = g.set and g.set.gameraid
+			if room then
+				-- One block without group titles. Sorted by group, a row of five is a group.
+				local w, h, across = ns.Places.GameCell(room)
+				return {
+					[U.RaidGroupDisplayType] = Enum.RaidGroupDisplayType.CombineGroupsHorizontal,
+					[U.SortPlayersBy] = Enum.SortPlayersBy.Group,
+					[U.RowSize] = Stored(System.UnitFrame, U.RowSize, across),
+					[U.FrameWidth] = Stored(System.UnitFrame, U.FrameWidth, w),
+					[U.FrameHeight] = Stored(System.UnitFrame, U.FrameHeight, h),
+					[U.DisplayBorder] = 0,
+				}
+			end
 			local plan = RolePlan(g, now)
 			return {
 				[U.RaidGroupDisplayType] = Enum.RaidGroupDisplayType[plan and plan.raid or "SeparateGroupsHorizontal"],
@@ -2654,10 +2979,14 @@ local PLACES = {
 	{ system = System.CastBar, ours = true, plate = true, when = NotLocked,
 		place = function(_, now) return SeatAt("cast", now) end,
 		-- Offsets are in the bar's scale, so keep it at 100%. Cockpit.lua sets the real size.
-		settings = function()
-			local S = Enum.EditModeCastBarSetting
-			if not (S and S.BarSize and Slider(System.CastBar, S.BarSize)) then return {} end
-			return { [S.BarSize] = Stored(System.CastBar, S.BarSize, L.CAST_SIZE) }
+		-- The game's cast time is only switched on when you pick a layout, so a later update keeps your choice.
+		settings = function(_, now)
+			local S, set = Enum.EditModeCastBarSetting, {}
+			if S.BarSize and Slider(System.CastBar, S.BarSize) then
+				set[S.BarSize] = Stored(System.CastBar, S.BarSize, L.CAST_SIZE)
+			end
+			if now.fresh then set[S.ShowCastTime] = 1 end
+			return set
 		end },
 	Seated("buffs"),
 	Seated("bars"),
@@ -2825,13 +3154,16 @@ end
 local Held = {}
 local function Layouts()
 	-- Everything that reads a layout also needs the right input mode's fields.
-	local char = ns.char
-	if char and (char.side or "keys") ~= SideNow() then L.Side() end
+	local char, pad = ns.char, L.Pad()
+	if char and (char.side or "keys") ~= (pad and "pad" or "keys") then
+		L.Side()
+		pad = L.Pad()
+	end
 	local shared = Shy.Layouts and Shy.Layouts.Store
 	local info = shared and shared()
 	-- A layout switched in combat counts from the end of combat, when all our pieces change together.
 	local editor = Shy.HUD.Editor
-	if info then return editor and editor.Shown and editor.Shown(info, L.Pad()) or info end
+	if info then return editor and editor.Shown and editor.Shown(info, pad) or info end
 	if not Held.info then Held.info = C_EditMode.GetLayouts() end
 	return Held.info
 end
@@ -2923,8 +3255,23 @@ function L.Meta.Restore(meta, opts)
 	end
 end
 
+-- Which pieces of our cooldown manager you've taken out, and where the tracked bars are, saved when you leave the layout
+-- it's in. Moving the game's frames on another layout changes ns.char.loose too, so L.PutOut restores it when you're
+-- back. With nothing saved (an older save), what's out stays out. Gamepad mode has separate fields (L.SIDED).
+function L.KeepOut()
+	if L.Pad() or not L.Plated() then return end
+	local at = ns.char.barsAt
+	ns.char.out = { loose = Shy.CopyTable(ns.char.loose), barsAt = at and Shy.CopyTable(at) or nil }
+end
+function L.PutOut()
+	local out = ns.char.out
+	if type(out) ~= "table" or type(out.loose) ~= "table" or L.Pad() or not L.Plated() then return end
+	ns.char.loose, ns.char.barsAt, ns.char.out = out.loose, out.barsAt, nil
+end
+
 -- Saves where your pieces are, for the layout you're leaving.
 function L.KeepPlaces(key)
+	L.KeepOut()
 	if not (key and T.db.arrange) then return end
 	if type(ns.char.kept) ~= "table" then ns.char.kept = {} end
 	-- Pieces you haven't moved get an empty entry, so Recall can tell them from pieces added later.
@@ -3365,7 +3712,7 @@ function L.Plan(size, whole, style, grow)
 	now.shipped = true
 	if size then now.size, now.raid = size, Console.Raid(size) end
 	if Console.STYLES[style] then
-		now.style = style
+		now.style, now.toPick = style, ns.Places.old and Designs.Fresh(style) or nil
 		Mapped(now)
 	end
 	if size or style then now.alone, now.gameBars, now.gameFrames, now.gamePlayer, now.gamePad = nil, nil, nil, nil, nil end
@@ -3384,6 +3731,7 @@ function L.Planner(size)
 	return function(style, bars)
 		local now = {}
 		for key, value in pairs(base) do now[key] = value end
+		now.toPick = ns.Places.old and Designs.Fresh(style) or nil
 		now.low, now.map = nil, real
 		if bars then
 			now.bar2, now.bar3 = bars.bar2 and true or false, bars.bar3 and true or false
@@ -3402,7 +3750,7 @@ function L.WithBags(now, on)
 	now.column.bags = on and now.bagsRow or nil
 end
 
--- Hiding cooldown rows. This is an Edit Mode setting saved in our layout, so a change needs a reload to show.
+-- Hiding cooldown rows. This is an Edit Mode setting saved in our layout. Activate makes the game apply a change at once.
 
 local function ViewerInfo(layout, key)
 	return Find(layout, System.CooldownViewer, Enum.EditModeCooldownViewerSystemIndices[HIDES[key]])
@@ -3477,7 +3825,8 @@ function L.FightShows(names)
 	return false
 end
 
--- Saves your cooldown row settings into our layout and asks for a reload. In combat it waits until the fight ends.
+-- Saves your cooldown row settings into our layout and applies it. In combat it waits until the fight ends. In gamepad
+-- mode Shy.HUD.SaveLayouts asks for a reload.
 local afterFight, owedCooldowns
 function L.CooldownsInCombat()
 	if not L.Plated() then return end
@@ -3500,8 +3849,9 @@ function L.CooldownsInCombat()
 	if not (mine and Visibility(info.layouts[mine])) then return end
 	Shy.HUD.SaveLayouts(info)
 	Forget()
+	L.PutOn(mine)
+	T:Apply()
 	Shy.Settings.Refresh()
-	Shy.Reload("Your cooldown setting is saved. Reload to see it.")
 end
 
 -- True when "Cooldowns in combat only" is on but your layout was saved without it. We don't change your layout without
@@ -3718,7 +4068,7 @@ end)
 
 -- The fields of ns.char that belong to a version. The rest of it is the places, the Edit Mode systems and which bars are on.
 L.YOURS = { "plate", "preset", "placed", "written", "built", "drop", "shape", "dressed", "styled", "roleFrames", "loose",
-	"barsAt", "mapFit", "chatColumn" }
+	"barsAt", "mapFit", "chatColumn", "newPlaces" }
 -- The key your version of a layout is saved under, from the layout's key (L.Key). nil for a layout you made in Edit
 -- Mode, which has no separate version. The left and right ways of one of our layouts share a version.
 function L.YoursKey(key)
@@ -4005,6 +4355,9 @@ local function Activate(index, call)
 	owed = true
 end
 
+-- Makes the game apply our layout again after it was saved. mine: its index in the saved list.
+function L.PutOn(mine) Activate(Presets() + mine) end
+
 -- The game's action bars only show after the server confirms the change, so apply our settings again once they have. Our
 -- own bars show at once.
 local function ShowBars()
@@ -4178,6 +4531,7 @@ function L.SetUp(size, style, opts)
 
 	if Console.SIZES[size] then ns.char.size = size end
 	if Console.STYLES[style] then ns.char.style = style end
+	if not opts.fit then ns.char.newPlaces = true end   -- L.WriteYours puts back the one of a version you kept
 	-- Has to come before planning, which reads the design.
 	Designs.Take(Console.STYLES[ns.char.style] and ns.char.style or Console.STYLE, opts.design)
 	ns.Places.Take(L.Style(), L.Size(), UIParent:GetWidth(), UIParent:GetHeight(), yours and yours.set, opts.fit)
@@ -4192,8 +4546,8 @@ function L.SetUp(size, style, opts)
 		L.Arrive(yours)
 	end
 	local step = L.StepOf(opts.step) and opts.step or (ns.char.grow and L.GrowStep()) or (opts.grow == false and #L.STEPS) or nil
-	ns.char.loose = {}   -- everything you'd taken out goes back in
-	ns.char.barsAt = nil   -- the tracked bars go back to their place in the layout
+	-- Everything you'd taken out goes back in, and the tracked bars to their place in the layout.
+	if not opts.fit then ns.char.loose, ns.char.barsAt = {}, nil end
 	L.Switch(true)
 	-- The plan needs the map at the size it has in this layout (LowMap in Arrange.lua). ShySkin sizes it here. Without
 	-- ShySkin it's scaled later, so scale what was measured.
@@ -4260,6 +4614,7 @@ function L.SetUp(size, style, opts)
 	-- Coming from another Edit Mode layout: save its places before we switch, since each layout has a separate table.
 	-- L.Arrive comes after the switch, below.
 	if not opts.fit and not again and saveLeaving then L.KeepPlaces(leaving) end
+	ns.char.out = nil   -- from before this layout was set up
 	L.planning = nil
 	-- The micro menu's drawer starts closed in a new layout.
 	if Shy.Drawer and not (opts.live or opts.keep) then
@@ -4388,7 +4743,7 @@ function L.PlateUp(opts)
 		if not (opts.preset or (ns.char.starter and mine and active == presets + mine)) then
 			ns.char.previous = active <= presets and { preset = active } or { name = source.layoutName, type = source.layoutType }
 		end
-		ns.char.loose = {}
+		ns.char.loose, ns.char.out = {}, nil
 	end
 	ns.char.plate, ns.char.starter = true, nil
 	if not again then ns.char.preset = opts.preset end
@@ -4587,6 +4942,7 @@ function L.Return(opts)
 		SetActive(Presets() + mine)
 	end
 	Forget()
+	if not still then L.PutOut() end
 	if not still and L.Key() ~= leaving then L.Recall(L.Key()) end
 	T:Apply()
 	if not live then Shy.Reload("Your layout is back. Reload to finish.") end
@@ -5027,6 +5383,7 @@ barsFight:SetScript("OnEvent", function(_, event)
 			L.FitAround()
 		end
 		if barsFight.pet then L.FitPet() end
+		if barsFight.column then L.FitColumn() end
 		return
 	end
 	-- Wait until the game has loaded its bars and layouts.
@@ -5129,13 +5486,46 @@ function L.FitPet()
 	Shy.Housings.Groups.Soon(true)
 	return true
 end
+-- Written places only: gives the chat its planned width after the game's button column was turned on or off, so the panel
+-- with the column keeps the same outline. Does nothing if you moved or resized the chat. Returns whether it changed.
+function L.FitColumn()
+	barsFight.column = nil
+	-- A copy of the places saved by an older version keeps the chat's saved width too.
+	if ns.Places.old or not ns.Places.Holds() or not L.IsActive() or L.Pad() then return false end
+	-- Setup, a layout you're trying and Edit Mode all save the layout themselves.
+	if wearing or L.Previewing() or Shy.HUD.IsUnlocked() or (Shy.Setup and Shy.Setup.IsOpen and Shy.Setup.IsOpen()) then return false end
+	if InCombatLockdown() or Shy.HUD.InHand() then
+		barsFight.column = true
+		return false
+	end
+	local info, mine = InUse(true)
+	if not info then return false end
+	local frame, key = _G.ChatFrame1, Key(System.ChatFrame)
+	local entry, written = Find(info.layouts[mine], System.ChatFrame), ns.char.written and ns.char.written[key]
+	local box = frame and Shy.HUD.Adopted(frame)
+	if not (frame and entry and written and Untouched(entry, key)) or (box and Shy.HUD.HasSize(box)) then return false end
+	local chat = L.Plan().chat
+	local hundreds, rest = floor(chat.width / 100), chat.width % 100
+	if Value(entry, Chat.WidthHundreds) == hundreds and Value(entry, Chat.WidthTensAndOnes) == rest then return false end
+	Set(entry, Chat.WidthHundreds, hundreds)
+	Set(entry, Chat.WidthTensAndOnes, rest)
+	written[Chat.WidthHundreds], written[Chat.WidthTensAndOnes] = hundreds, rest
+	Shy.HUD.WroteEditMode()
+	Shy.HUD.SaveLayouts(info)
+	Forget()
+	frame:SetSize(chat.width, chat.height)
+	return true
+end
 do
 	local function Around() C_Timer.After(0, L.FitAround) end
 	local function Pet() C_Timer.After(L.WAIT.settle, L.FitPet) end
 	Shy:On("SHY_XP_PLACE", Around)
 	Shy:On("SHY_PANEL_PLACE", Around)
 	Shy:On("SHY_HUD_STACK", function(host) if host and host.edge then Around() end end)
-	Shy:On("SHY_CHAT_COLUMN", function() if ns.char and ns.char.chatColumn then Around() end end)
+	Shy:On("SHY_CHAT_COLUMN", function()
+		if not (ns.char and ns.char.chatColumn) then return end
+		if ns.Places.old then Around() else C_Timer.After(0, L.FitColumn) end
+	end)
 	-- "Docked backgrounds": joined and separate housings need different room.
 	Shy:On("SHY_SETTING", function(_, key) if key == "groupStyle" then Pet() end end)
 	Shy:On("SHY_SETUP_SAVED", Pet)
@@ -5159,6 +5549,7 @@ Shy:On("SHY_HUD_MOVED", function(box)
 	if box and MinimapCluster and box == Shy.HUD.Adopted(MinimapCluster) then C_Timer.After(0, L.FitMap) end
 	if barsFight.hand and not Shy.HUD.InHand() then C_Timer.After(0, ns.Places.old and L.FitAround or L.FitScreen) end
 	if barsFight.pet and not Shy.HUD.InHand() then C_Timer.After(0, L.FitPet) end
+	if barsFight.column and not Shy.HUD.InHand() then C_Timer.After(0, L.FitColumn) end
 end)
 -- Lays out the housings now instead of next frame, and places what depends on them: the pet bar on the old rules, and the
 -- leave button above the bars. Does nothing in combat. The game's bars have no group housings.
@@ -5188,7 +5579,11 @@ end
 -- Where ShyPanel's info bars go: "split" (one under chat, one under the damage meter), "under" (under your action bars),
 -- or nil for under the map. Then true if there's only room for one bar: the game's layouts on a shorter screen.
 function T:PanelPlace()
-	if L.IsActive() then return Console.Panel(L.Style()) end
+	if L.IsActive() then
+		-- Only the cached plan is read, because ShyPanel asks often and making a plan asks ShyPanel.
+		local g = Console.kept.g
+		return Console.Panel(L.Style(), g and g.set)
+	end
 	if L.Pad() and L.Plated() then return "split" end
 	-- The written places of the game's layouts have room for one bar, under the damage meter.
 	if ns.Places.Game() then return "split", true end
@@ -5202,7 +5597,7 @@ end
 function T:LayoutFits(style)
 	style = Console.Known(style)
 	if not Console.STYLES[style] then return false, "unknown" end
-	return Console.Fits(style, UIParent:GetWidth(), UIParent:GetHeight())
+	return Console.Fits(style, UIParent:GetWidth(), UIParent:GetHeight(), nil, Designs.Ruled(style))
 end
 
 function T:LayoutName(style)

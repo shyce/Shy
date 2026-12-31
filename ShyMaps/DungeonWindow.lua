@@ -331,6 +331,7 @@ local Holding
 local function Turn(page)
 	Holding()
 	state.page = page
+	own.asked = true   -- the next Fill goes to the boss, also if the view has been moved away from it
 	if type(page) == "number" then state.floor = Floors.FloorOf(state.map, page) or state.floor end
 end
 
@@ -568,6 +569,40 @@ local STEER = {
 	{ icon = "common-icon-undo", tip = "Back to the start", more = "Or right-click", part = true, run = function(view) view:Home() end },
 }
 
+-- The line that says how to move the 3D view: from above, and on the floor.
+local HELP = {
+	walk = "Click a floor to walk there",
+	drag = "Drag to move, right-drag to turn, scroll to zoom",
+	inside = "Drag to look, click a floor or use your movement keys",
+}
+HELP.both = HELP.walk .. ". " .. HELP.drag
+
+-- Shows the longest line for the view as it is now that isn't wider than `most` units. Returns false if there is none.
+local function Help(most)
+	local help, walks, walked = own.help, View.Walks(state.map, state.floor or 1), T.db.journal.walked
+	own.helpMost = most
+	local first, second, third = HELP.drag, nil, nil
+	if own.view:Walking() then
+		first, second = HELP.inside, HELP.walk
+	elseif walks then
+		-- Until you have walked once, that you can is the part worth its room.
+		first, second, third = HELP.both, walked and HELP.drag or HELP.walk, walked and HELP.walk or HELP.drag
+	end
+	for i = 1, 3 do
+		local line = i == 1 and first or i == 2 and second or i == 3 and third
+		-- It's about the mouse. A gamepad has the footer.
+		if line and not UI.PadOn() then
+			help:SetText(line)
+			if (help:GetStringWidth() or 0) <= most then
+				help:Show()
+				return true
+			end
+		end
+	end
+	help:Hide()
+	return false
+end
+
 local function MakeSteer()
 	local steer = CreateFrame("Frame", nil, own.corners)
 	steer.buttons = {}
@@ -595,7 +630,6 @@ local function MakeSteer()
 	steer:SetSize(x, L.corner)
 	own.steer = steer
 	own.help = UI.Words(own.corners, UI.NameFont(L.help), C.text)
-	own.help:SetText("Drag to move, right-drag to turn, scroll to zoom")
 	Journal.steer, Journal.help = steer, own.help
 end
 
@@ -608,14 +642,11 @@ local function LaySteer(width, inset, taken)
 	steer:ClearAllPoints()
 	steer:SetPoint("BOTTOMRIGHT", own.corners, "BOTTOMRIGHT", -inset, up)
 	local top = up + L.corner
-	local free, words = room - taken - steer:GetWidth() - 10, help:GetStringWidth() or 0
+	local free = room - taken - steer:GetWidth() - 10
 	help:ClearAllPoints()
-	-- It's about the mouse. A gamepad has the footer.
-	if UI.PadOn() then words = math.huge end
-	help:SetShown(words <= room)
-	if words <= free then
+	if Help(free) then
 		help:SetPoint("CENTER", own.corners, "BOTTOMLEFT", inset + taken + free / 2, up + L.corner / 2)
-	elseif words <= room then
+	elseif Help(room) then
 		help:SetPoint("BOTTOM", own.corners, "BOTTOM", 0, top + 5)
 		top = top + 5 + L.help
 	end
@@ -649,7 +680,7 @@ local function FillPlace(x, width, height)
 		taken = own.out:GetWidth() + 10
 	end
 	own.steer:SetShown(deep)
-	own.help:SetShown(deep)
+	if not deep then own.help:Hide() end
 	if deep then clear = LaySteer(width, inset, taken) end
 	pane:Open(map, state.floor or 1, {
 		picked = boss, door = door and door.name,
@@ -671,15 +702,17 @@ local function FillPlace(x, width, height)
 		onOut = Journal.Up,
 	})
 	if floors and not deep then state.floor = pane.floor end
-	if boss then pane:Focus(boss) end
+	if boss then pane:Focus(boss, own.asked) end
+	own.asked = nil
 	-- The corner buttons: 2D or 3D at the top left, the entrance's zone at the bottom left, the floors or the 3D
 	-- view's buttons at the bottom right.
 	own.corners:ClearAllPoints()
 	own.corners:SetAllPoints(pane)
 	own.depth:SetShown(solid and floors ~= nil)
+	own.depth:SetOffered(3, View.Walks(map, state.floor or 1))
 	own.depth:ClearAllPoints()
 	own.depth:SetPoint("TOPLEFT", own.corners, "TOPLEFT", inset, -inset)
-	own.depth:Select(deep and 2 or 1)
+	own.depth:Select(not deep and 1 or own.view:Walking() and 3 or 2)
 	own.out:ClearAllPoints()
 	own.out:SetPoint("BOTTOMLEFT", own.corners, "BOTTOMLEFT", inset, inset)
 	for _, choice in pairs(own.floors) do choice:Hide() end
@@ -1669,9 +1702,12 @@ function PAD.Regrip(held)
 	end
 	if to and to ~= UI.PadAt() then UI.PadTo(own.face, to) end
 end
--- Any visible mark, else the 2D and 3D switch.
+-- Any visible mark, else a button on the map: the 2D and 3D switch, or the way in where there's no 3D model. Else the page.
 function PAD.Any()
-	return (PAD.MarkOf()) or own.depth.buttons[own.middle == own.view and 2 or 1]
+	local mark = PAD.MarkOf()
+	if mark then return mark end
+	if own.depth:IsVisible() then return own.depth.buttons[own.middle == own.view and 2 or 1] end
+	return own.out:IsVisible() and own.out or PAD.Page()
 end
 -- After the view moved under the pad: if its mark left the view, goes to one that's still there. A held stick calls this
 -- every frame, and a new UI.PadTo cancels the one before, so it waits for that one first.
@@ -2135,12 +2171,27 @@ local function Create()
 	own.corners = CreateFrame("Frame", nil, main)
 	-- Above every level the view's model can use, and the marks on it.
 	own.corners:SetFrameLevel(own.view:GetFrameLevel() + own.view.canvas.LEVELS + 20)
-	own.depth = UI.Segments(own.corners, { "2D", "3D" }, function(i)
-		local view = i == 2 and "3d" or "map"
-		if T.db.journal.view == view then return end
-		T.db.journal.view = view
-		Fill()
+	own.depth = UI.Segments(own.corners, { "2D", "3D", "Walk" }, function(i)
+		local view = i == 1 and "map" or "3d"
+		if T.db.journal.view ~= view then
+			T.db.journal.view = view
+			Fill()
+		end
+		if i == 3 then
+			if not own.view:Walking() then own.view:Walk() end
+		elseif i == 2 and own.view:Walking() then
+			own.view:Home()
+		end
 	end, { height = L.choice })
+	own.view.onWalk = function(on)
+		if on then T.db.journal.walked = true end
+		if own.middle == own.view then
+			own.depth:Select(on and 3 or 2)
+			-- The other line, in the same place.
+			if own.helpMost then Help(own.helpMost) end
+		end
+		UI.PadFootSoon()
+	end
 	Journal.depth = own.depth
 	own.out = Key(own.corners, "", function() Journal.Out() end, L.corner, true)
 	own.out:HookScript("OnEnter", function(self)

@@ -174,6 +174,7 @@ function Z.Warm()
 		if InCombatLockdown() or Shy.Way.Held() then return end
 		if not warm.Step() then self:Hide() end
 	end))
+	if Shy.Work then Shy.Work.Frame("ahead", warm.driver, function() return not InCombatLockdown() and "the zones' quests" or nil end) end
 end
 Shy:On("SHY_LOGIN", function() C_Timer.After(warm.WAIT, Z.Warm) end)
 

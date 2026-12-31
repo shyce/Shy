@@ -2848,12 +2848,14 @@ local function Stands(place)
 end
 
 -- True if a place's pin is lit: the first place if it's a stop, or else the live step's place. leading: the test from
--- Leading, which decides instead if there is one. While an urgent stop leads, its pin is lit and no place is.
+-- Leading, which decides instead if there is one. While an urgent stop leads, its pin is lit and no place is. While a set
+-- route shows (Staged.lua), no guide place is lit: the route can end somewhere else than the place for the same quest.
 local function Lit(places, order, stop, live, leading)
 	local place = places[order]
 	local lead = R.stops[1]
 	if lead and lead.urgent then return false end
 	if place.stop then return order == 1 end
+	if lead and lead.staged then return false end
 	if leading then return leading(stop) end
 	return place.views[1].step.index == live and not places[1].stop
 end
@@ -2879,7 +2881,7 @@ end
 
 local function Leading(way)
 	local lead = R.stops[1]
-	if not lead then return nil end
+	if not lead or lead.staged then return nil end
 	local urgent = lead.urgent and true or false
 	local kept = look.leadOf == lead and look.leadUrgent == urgent and look.leadTest or nil
 	if urgent then
@@ -6381,6 +6383,9 @@ local function SetupMini()
 			end
 			return false
 		end)
+		if Shy.Work then
+			Shy.Work.Driver("ahead", SERVICE.ahead, function() return not InCombatLockdown() and "quest pins" or nil end)
+		end
 	end)
 	miniDriver = CreateFrame("Frame", nil, Minimap)
 	miniDriver:SetAllPoints()
@@ -6607,8 +6612,9 @@ function ns.SetupPins()
 		miniAt.beatAt = nil
 		miniAt.Wake()
 		look.Wake(LEG.youEvery * 2)
-		-- With a new flight point, any leg may be quicker by air.
-		if why == "flights" or why == "way" then
+		-- Any leg may go another way now: by air with a new flight point, across water or down a cliff ("moves", also sent
+		-- when you die or come back), or by other roads.
+		if why == "flights" or why == "way" or why == "moves" or why == "roads" then
 			LEGS.Forget()
 			LEGS.more = LEGS.more or GetTime()
 		end

@@ -19,9 +19,32 @@ local own = {}      -- frame name -> its rolesets before we blocked it (false fo
 local refused       -- the engine didn't filter them: don't retry this session
 local left          -- the game's raid frames were handed back for good (Shy.Leave)
 
+local LAYOUT_CVAR = "pvpFramesDisplayOnlyHealerPowerBars"
+
+-- Blizzard sizes the raid container by its visible groups (CompactRaidFrameContainerMixin:GetBounds). A roster change while it was
+-- blocked found none and left an invalid size, so the groups have no position. CompactUnitFrameProfiles lays the raid frames out
+-- again, untainted, when one of its CVars changes. Any of them does it. This one is switched and set back at once.
+local function LayoutRaid()
+	local value = C_CVar.GetCVar(LAYOUT_CVAR)
+	if value == nil then return end
+	C_CVar.SetCVar(LAYOUT_CVAR, value == "1" and "0" or "1")
+	C_CVar.SetCVar(LAYOUT_CVAR, value)
+end
+
+-- SetRolesets makes the frame visible, and OnShow of the frame and its children then runs tainted by our call. The raid buttons
+-- test UnitInRange there (CompactUnitFrame_UpdateInRange), which is secret for tainted code. So the frame is hidden while its tags
+-- change, and SecureStateDriverManager shows it again: its OnAttributeChanged calls Show untainted. Out of combat only.
 local function Restore(name)
-	_G[name]:SetRolesets(own[name] or nil)
+	local frame = _G[name]
+	local shown = frame:IsShown() and frame:IsRolesetFiltered()
+	if shown then RegisterStateDriver(frame, "visibility", "hide") end
+	frame:SetRolesets(own[name] or nil)
 	own[name] = nil
+	if shown then
+		RegisterStateDriver(frame, "visibility", "show")
+		UnregisterStateDriver(frame, "visibility")
+		if name == RAID then LayoutRaid() end
+	end
 end
 
 local function StandDown(name)

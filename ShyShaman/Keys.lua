@@ -107,7 +107,8 @@ local JOBS = {
 		SHOW, "/cast [known:{16166}] {16166}; [known:{425336}] {425336}; {16188}" },
 	{ name = "Raise", role = "raise", key = "5", asdf = "5", stay = true, spare = "MULTIACTIONBAR4BUTTON5",
 		what = "Ancestral Spirit on a dead friend, otherwise Cure Poison",
-		SHOW, "/cast [@mouseover,help,dead][help,dead] {2008}; " .. FRIEND .. " {526}" },
+		SHOW, "/cast [@mouseover,help,dead][help,dead] {2008}; "
+			.. FRIEND:gsub("%[", "[known:{526},") .. " {526}; {2008}" },   -- before Cure Poison the key shows Ancestral Spirit
 }
 Shy.Keys.People(JOBS)   -- racials, on Shift + 1 and 2
 Shy.Keys.Carried(JOBS, { drink = true, stone = true, potion = Shy.Keys.MANA })

@@ -1057,9 +1057,10 @@ local function Title(W, c)
 	return width
 end
 
--- "also 3 in your bank, 5 on other characters": search matches that aren't on screen.
-local function Also(isMe, bankStands, width)
-	P.hits = {}   -- guid -> search matches on that character
+-- "also 3 in your bank, 5 on other characters": search matches that aren't on screen. `guid` is the character shown.
+local function Also(guid, bankStands, width)
+	local isMe = guid == Me()
+	P.hits = {}   -- guid -> search matches on that character. Your own are left out while your bags are shown
 	if not test then
 		P.also:SetText("")
 		P.edit:SetPoint("BOTTOMRIGHT", P.search, "BOTTOMRIGHT", -4, 0)
@@ -1069,25 +1070,25 @@ local function Also(isMe, bankStands, width)
 	for _, item in ipairs(ns.Index.All()) do
 		item.known, item.kind, item.owner = nil, nil, nil
 		if test(item) then
-			if item.guid ~= Me() then
+			if item.guid ~= guid then
 				others = others + 1
-				P.hits[item.guid] = (P.hits[item.guid] or 0) + 1
-			elseif isMe and item.source == "bank" and not bankStands then
+			elseif item.source == "bank" and not bankStands then
 				mine = mine + 1
 			end
+			if not (isMe and item.guid == guid) then P.hits[item.guid] = (P.hits[item.guid] or 0) + 1 end
 		end
 	end
 	local hot = function(n) return Shy.Theme.Wrap(C.hot, tostring(n)) end
-	local text = ""
+	local text, bank = "", isMe and " in your bank" or " in the bank"
 	if mine + others > 0 then
 		if width < 200 then
 			text = "+" .. hot(mine + others)
 		elseif width < 360 then
 			text = "also " .. hot(mine + others)
 		elseif mine > 0 and others > 0 then
-			text = "also " .. hot(mine) .. " in your bank, " .. hot(others) .. " on other characters"
+			text = "also " .. hot(mine) .. bank .. ", " .. hot(others) .. " on other characters"
 		elseif mine > 0 then
-			text = "also " .. hot(mine) .. " in your bank"
+			text = "also " .. hot(mine) .. bank
 		else
 			text = "also " .. hot(others) .. " on other characters"
 		end
@@ -1255,13 +1256,13 @@ function Window.Refresh()
 	P.footNeed = nil
 	local W = Settle(columns, rows, wingWidth)
 	local width = Title(W, c)
-	Also(isMe, bankUp, width)
+	Also(guid, bankUp, width)
 	Spine(guid, rows)
 	if Foot(isMe, c) then
 		P.footWide = true
 		W = Settle(columns, rows, wingWidth)
 		width = Title(W, c)
-		Also(isMe, bankUp, width)
+		Also(guid, bankUp, width)
 		Foot(isMe, c)
 		P.footWide = nil
 	end
@@ -1624,7 +1625,7 @@ local function Draw(at)
 	local W = Layout(columns, rows, s.wingWidth)
 	morph.hold()
 	local width = Title(W, s.c)
-	Also(s.isMe, s.bank, width)
+	Also(s.guid, s.bank, width)
 	local whole = math.floor(rows + 0.5)
 	if whole ~= morph.rows then
 		morph.rows = whole
@@ -2008,6 +2009,8 @@ function Part.Search()
 	P.also = UI.Text(P.search, "", UI.TYPE.small, false, C.dim)
 	P.also:SetPoint("RIGHT", -6, 0)
 	P.also:SetWordWrap(false)
+	-- OnTextChanged runs a frame after the key, so the hint would be drawn under the first letter for that frame.
+	P.edit:SetScript("OnChar", function() P.hint:Hide() end)
 	local pending
 	P.edit:SetScript("OnTextChanged", function(self, userInput)
 		P.hint:SetShown(self:GetText() == "")

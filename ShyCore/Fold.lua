@@ -7,7 +7,8 @@
 -- "House" is the frame that draws the piece's background: a UI.Panel with a title, or a kit plate with one.
 -- "Dress" is what a look says a piece's header looks like (UI.PieceDress). It can replace the caret with a button.
 --
--- A folded piece is only its header, UI.FOLDED tall. The caret points down while open and right while folded.
+-- A folded piece is only its header, UI.FOLDED tall. The caret points down while open and right while folded. In an open
+-- piece the header's content is centered above the accent line. Folded, there is no line, so it's centered in the box.
 --
 --   local head = UI.PieceHead(house, opts)
 --     opts.button  the frame that takes clicks and hover. Its scripts are kept; the head hooks OnEnter and OnLeave.
@@ -29,7 +30,9 @@
 --   head:Point(point, side, x)    the same place as anchor values, for a kit's Place
 --   head:Place()                  lay the header out again
 --   head:Release()                stop using it; game words get their font and color back
---   head:Set(open)                turn the caret
+--   head:Set(open)                turn the caret, and center the header's content for an open or a folded piece
+--   head:SetAlone(on)             the header is all of its box though the piece is open: nothing is below it, or the rest is
+--                                 in another box. Its content is centered as in a folded piece
 --   head:SetBox(box)              change opts.box
 --   head:SetUnder(on)             the header is below what it folds, so the caret points up while open
 --   head:SetTitle(text)   head:SetLead(x)   head:SetShown(on)
@@ -45,6 +48,7 @@
 --   head:Mark()                   the caret or the dress's button, and true if it's the button. nil: none shown
 --   head:MarkIn()                 how far that mark reaches in from head:Right(). nil: nothing at the right end
 --   UI.PieceHeadOn(house)         the head on a house, or nil
+--   UI.PieceFlat(house)           whether the header on this house is all of its box: folded, or head:SetAlone
 --   UI.PieceKeyed(h)              whether the header on look housing `h` can fold, so a dress leaves its button room
 --   UI.FoldLine(house, open)      show the accent line under the header while open, hide it while folded
 --   UI.FOLDED                     a folded piece's height
@@ -272,12 +276,26 @@ local function Turn(self)
 	self.caret:SetRotation(turn)
 end
 
+-- Lays the header out again if its middle changed.
+local function Level(self)
+	local flat = not self.open or self.alone == true
+	if flat == self.flat then return end
+	self.flat = flat
+	self:Place()
+end
+
 function Head:Set(open)
 	open = open and true or false
 	if open == self.open then return end
 	self.open = open
 	Turn(self)
 	if self.key then Key(self) end
+	Level(self)
+end
+
+function Head:SetAlone(on)
+	self.alone = on and true or nil
+	Level(self)
 end
 
 function Head:SetBox(box)
@@ -411,7 +429,7 @@ function UI.PieceHead(house, opts)
 	opts = opts or {}
 	local button = opts.button
 	local self = setmetatable({ button = button, house = house, lead = opts.lead or 0, lay = opts.lay,
-		fit = opts.fit ~= false, open = true, shown = true, foldable = false, hot = false }, Head)
+		fit = opts.fit ~= false, open = true, flat = false, shown = true, foldable = false, hot = false }, Head)
 	if opts.words then
 		self.title = Adopt(self, opts.words, opts.kit)
 		self.standTitle = opts.stand ~= false
@@ -468,6 +486,11 @@ function UI.PieceHead(house, opts)
 end
 
 function UI.PieceHeadOn(house) return housed[house] end
+
+function UI.PieceFlat(house)
+	local head = housed[house]
+	return head ~= nil and head.flat
+end
 
 function UI.PieceKeyed(h)
 	local head = housed[h.plateSet or h.owner]
@@ -735,7 +758,7 @@ function UI.HeadTools(house, tools, x, wide)
 	local room = ToolRoom(house, x, wide)
 	local fits = room and RanksThatFit(tools, room, gap) or math.huge
 	local ox = x or 0
-	local look = house.shyLook and house.shyLook.look or nil
+	local look, mid = house.shyLook and house.shyLook.look or nil, UI.PieceMid(house)
 	local last
 	for _, b in ipairs(tools) do
 		local want = Wanted(b)
@@ -750,8 +773,8 @@ function UI.HeadTools(house, tools, x, wide)
 		b.roomless = (want and not up) or nil
 		if b:IsShown() ~= up then b:SetShown(up) end
 		if b.shyToolHouse ~= house or b.shyToolLast ~= last or b.shyToolGap ~= gap
-			or b.shyToolX ~= ox or b.shyToolLook ~= look then
-			b.shyToolHouse, b.shyToolLast, b.shyToolGap, b.shyToolX, b.shyToolLook = house, last, gap, ox, look
+			or b.shyToolX ~= ox or b.shyToolLook ~= look or b.shyToolMid ~= mid then
+			b.shyToolHouse, b.shyToolLast, b.shyToolGap, b.shyToolX, b.shyToolLook, b.shyToolMid = house, last, gap, ox, look, mid
 			if last then
 				b:ClearAllPoints()
 				b:SetPoint("RIGHT", last, "LEFT", -gap, 0)

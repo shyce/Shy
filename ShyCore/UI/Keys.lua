@@ -1347,8 +1347,8 @@ end
 -- steady: a second glow in the same place that doesn't pulse (your pet's threat). The two are hidden separately, each by
 -- passing a nil color.
 -- span: seconds from dim to bright. low: the dimmest, as a share of `strength`. halo: how far the round glow reaches past
--- the circle, as a share of its width.
-UI.STATUS = { span = 0.5, low = 55 / 255, strength = 0.85, halo = 0.2 }
+-- the circle, as a share of its width. reach: how far the glow around a frame reaches past it, in units.
+UI.STATUS = { span = 0.5, low = 55 / 255, strength = 0.85, halo = 0.2, reach = 12 }
 
 function UI.StatusPulse(t, color, strength)
 	local group = t.shyPulse
@@ -1402,7 +1402,7 @@ do
 				t:SetTextureSliceMargins(LOOK.HALO_SLICE, LOOK.HALO_SLICE, LOOK.HALO_SLICE, LOOK.HALO_SLICE)
 			end
 			local h = f.shyLook
-			local out = LOOK.HALO_REACH + UI.LookOut(h or Theme.Look())
+			local out = UI.STATUS.reach + UI.LookOut(h or Theme.Look())
 			if h and h.to then
 				Kin.Lay(h, t, out)
 			else

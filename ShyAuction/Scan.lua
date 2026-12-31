@@ -176,6 +176,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("auction: scan", function()
 	if scan.noting == nil and not Priced(started) then return end
 	Noted(started, K.BUDGET)
 end))
+if Shy.Work then Shy.Work.Frame("scan", driver, "the auction house") end
 
 -- Commodities are priced per unit. Items are priced by buyout, which is per item whatever the stack size.
 -- `all` is reused between searches.

@@ -83,6 +83,7 @@ UI.HolidayLook({
 		{ key = "snow", label = "Snowfall", kind = "switch", default = true, desc = "Snowflakes falling behind your pieces." },
 	} end,
 	bar = "cane",
+	castArt = { file = "Snow", alpha = 0.6 },
 	slot = "gilt",
 	gilt = 0,   -- the slot's gold isn't tinted in your color
 	ground = "frost",

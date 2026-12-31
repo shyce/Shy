@@ -166,12 +166,12 @@ local function Retone()
 	if plate and plate.UpdateTone then plate:UpdateTone() end
 end
 Shy:On("SHY_HEALTH", Retone)
--- ShyBuffs fires this on every settings change. Rows may change the target's combo housing (ns.Plinth) or the rise
+-- ShyBuffs fires this on every settings change. Rows may change the target's combo housing (ns.Stacked) or the rise
 -- over the frames. Redraw only when one of those changed. `rows` holds them as of the last F.Redraw.
 local rows = {}
 Shy:On("SHY_BUFFS_ROWS", function()
 	if not F.list then return end
-	if rows.plinth == ns.Plinth() and rows.rise == ns.Rise() and rows.cell == ns.CellRise() then return end
+	if rows.stacked == ns.Stacked() and rows.rise == ns.Rise() and rows.cell == ns.CellRise() then return end
 	F.Redraw()
 end)
 Shy:On("SHY_THEME", function()
@@ -336,7 +336,7 @@ end
 
 -- Redraws every plate. `alone` skips the raid cells.
 function F.Redraw(alone)
-	rows.plinth, rows.rise, rows.cell = ns.Plinth(), ns.Rise(), ns.CellRise()
+	rows.stacked, rows.rise, rows.cell = ns.Stacked(), ns.Rise(), ns.CellRise()
 	for _, frame in ipairs(F.list) do F.Draw(frame) end
 	if ns.Raid and not alone then ns.Raid.Redraw() end
 end

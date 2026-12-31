@@ -52,9 +52,11 @@ local WORDS = {
 	none = "No one matches", noneSay = "Search reads names, classes, ranks, places and notes.",
 	invite = "Invite member", control = "Guild control", theirs = "Communities",
 	theirsSay = "The game's window for communities, the guild finder and recruitment.",
-	back = "Back to your guild", held = "Updates after combat",
-	note = "Note", officer = "Officer note", editNote = "Edit note", editOfficer = "Edit officer note",
-	rank = "Rank", remove = "Remove from guild", mobile = "On the mobile app",
+	back = "Back to your guild", fight = "You can open that after the fight.", held = "Updates after combat",
+	note = "Note", officer = "Officer note", editNote = "Edit note", mobile = "On the mobile app",
+	noteAsk = "Notes are changed in Blizzard's guild window. Open it and pick %s in the roster.", noteOpen = "Open it",
+	promote = "Promote to %s", promoteAsk = "Promote %s to %s?", demote = "Demote to %s", demoteAsk = "Demote %s to %s?",
+	remove = "Remove from guild", removeYes = "Remove",
 	guildChat = "Guild", officerChat = "Officers", say = "Say something to the guild", sayOfficers = "Say something to the officers",
 	mute = "Your rank can't speak here", locked = "Chat can't be sent right now. Your message is still in the box.",
 	gone = "This message was removed.", latest = "Newest", quiet = "Nothing has been said yet.",
@@ -365,8 +367,24 @@ local function MemberMenu(m)
 	})
 end
 
--- Adds notes, rank and removing to that menu, if your rank allows them. Not in gamepad mode: our rows would taint the
--- key bindings Blizzard's MenuFooter sets there.
+-- Asks before something the game blocks when addon code does it. The yes button is secure and runs the game's command
+-- for it, such as "/gremove Name".
+local function Command(text, yes, slash, name)
+	UI.Confirm(own.box, text, yes, nil, { center = true, secure = { type1 = "macro", macrotext1 = slash .. " " .. name:gsub("%c", "") } })
+end
+
+-- No command sets a note, and Blizzard's note popup would run as ours if we opened it. So notes are changed in Blizzard's
+-- window, opened with a secure click on its micro button. S.theirs: see Toggled.
+local function Notes(name)
+	local button = Shy.GameClick.Button("guild")
+	if not button then return end
+	UI.Confirm(own.box, WORDS.noteAsk:format(name), WORDS.noteOpen, function() Theirs() end, { center = true,
+		secure = { type1 = "click", clickbutton1 = button }, before = function() S.theirs = true end })
+end
+
+-- Adds notes, rank and removing to that menu, if your rank allows them. The game blocks these from addon code, and its
+-- popups for them too if we open them. So each row opens a card with a secure button. In combat the rows are disabled.
+-- Not in gamepad mode: our rows would taint the key bindings Blizzard's MenuFooter sets there.
 local function Extend(_, root, context)
 	if not (M and M.on and S.open) or UI.PadOn() then return end
 	local info = type(context) == "table" and context.clubMemberInfo
@@ -374,45 +392,32 @@ local function Extend(_, root, context)
 	local guid, name = Plain(info.guid), Plain(info.name)
 	if not (guid and name) then return end
 	local rows = {}
-	local function Note(label, public, now)
+	local function Add(label, click)
 		rows[#rows + 1] = function()
-			root:CreateButton(label, function()
-				-- UI.GamePopupShow returns false in gamepad mode, so use our text box there.
-				local data = { guid = guid, currentNote = Plain(now) or "", isPublic = public }
-				if not UI.GamePopupShow("SET_GUILD_COMMUNITIY_NOTE", nil, nil, data) and own.box then
-					UI.WriteField(own.box, data.currentNote, function(text)
-						if text then C_GuildInfo.SetNote(guid, text, public) end
-					end, { hint = public and SET_GUILDPLAYERNOTE_LABEL or SET_GUILDOFFICERNOTE_LABEL })
-				end
-			end)
+			local row = root:CreateButton(label, click)
+			if InCombatLockdown() then row:SetEnabled(false) end
 		end
 	end
-	if info.isSelf == true or CanEditPublicNote() then Note(WORDS.editNote, true, info.memberNote) end
-	if C_GuildInfo.CanEditOfficerNote() then Note(WORDS.editOfficer, false, info.officerNote) end
+	if info.isSelf == true or CanEditPublicNote() or C_GuildInfo.CanEditOfficerNote() then
+		Add(WORDS.editNote, function() Notes(name) end)
+	end
 	local mine = guild.club and Given(C_Club.GetMemberInfoForSelf(guild.club))
 	local my, order = mine and Plain(mine.guildRankOrder), Plain(info.guildRankOrder)
 	if my and order then
-		local up, down = CanGuildPromote(), CanGuildDemote()
-		local lowest = GuildControlGetNumRanks()
-		if (up and order > my + 1) or (down and order < lowest and order > my) then
-			rows[#rows + 1] = function()
-				local ranks = root:CreateButton(WORDS.rank)
-				for at = up and (my + 1) or order, down and lowest or order do
-					local radio = ranks:CreateRadio(GuildControlGetRankName(at), function() return at == order end, function()
-						if at ~= order then C_GuildInfo.SetGuildRankOrder(guid, at) end
-					end)
-					if not C_GuildInfo.IsGuildRankAssignmentAllowed(guid, at) then radio:SetEnabled(false) end
-				end
-			end
+		-- The game's commands move someone by one rank. A lower order is a higher rank.
+		local function Rank(to, label, ask, slash)
+			if not C_GuildInfo.IsGuildRankAssignmentAllowed(guid, to) then return end
+			local rank = GuildControlGetRankName(to)
+			Add(label:format(rank), function() Command(ask:format(name, rank), label:format(rank), slash, name) end)
+		end
+		if CanGuildPromote() and order > my + 1 then
+			Rank(order - 1, WORDS.promote, WORDS.promoteAsk, SLASH_GUILD_PROMOTE1)
+		end
+		if CanGuildDemote() and order > my and order < GuildControlGetNumRanks() then
+			Rank(order + 1, WORDS.demote, WORDS.demoteAsk, SLASH_GUILD_DEMOTE1)
 		end
 		if CanGuildRemove() and order > my then
-			rows[#rows + 1] = function()
-				root:CreateButton(WORDS.remove, function()
-					if not UI.GamePopupShow("REMOVE_GUILDMEMBER", nil, nil, { name = name, guid = guid }) and own.box then
-						UI.Confirm(own.box, REMOVE_GUILDMEMBER_LABEL:format(name), YES, function() C_GuildInfo.RemoveFromGuild(guid) end)
-					end
-				end)
-			end
+			Add(WORDS.remove, function() Command(REMOVE_GUILDMEMBER_LABEL:format(name), WORDS.removeYes, SLASH_GUILD_UNINVITE1, name) end)
 		end
 	end
 	if #rows == 0 then return end
@@ -1103,6 +1108,14 @@ end
 
 -- Building: the window
 
+-- For the invite card: whether the guild is full, and a table with its members' names in lower case as keys.
+local function InviteFacts()
+	if not S.open then Read() end   -- opened from Blizzard's window
+	local names = {}
+	for _, m in ipairs(roster) do names[m.name:lower()] = true end
+	return sum.total > 0 and sum.total >= C_Club.GetClubCapacity(), names
+end
+
 local function Build()
 	local box = UI.Window({
 		id = "shyskin.guild", portrait = "Interface\\Icons\\INV_Misc_TabardPVP_01", name = "ShySkinGuildWindow", title = WORDS.title, width = L.w, height = L.h,
@@ -1168,13 +1181,16 @@ local function Build()
 	own.status:SetPoint("LEFT", L.button, 0)
 	own.b = {
 		invite = FootButton(WORDS.invite, function()
-			if guild.club then CommunitiesUtil.OpenInviteDialog(guild.club) end
+			ns.GuildInvite.Toggle(own.box, own.b.invite, InviteFacts)
 		end),
 		control = FootButton(WORDS.control, function() GuildControlUI_Show() end),
 		theirs = FootButton(WORDS.theirs, function() Theirs() end),
 		save = FootButton(WORDS.save, Save),
 		cancel = FootButton(WORDS.cancel, StopEdit),
 	}
+	-- The game's guild button opens its window, so that nothing in there runs from our code. Its Invite button would
+	-- be blocked. The button calls ToggleGuildFrame, so S.theirs tells Toggled not to swap the window for ours.
+	Shy.GameClick.Dress(own.b.theirs, "guild", { open = "CommunitiesFrame", before = function() S.theirs = true end })
 	own.b.theirs:HookScript("OnEnter", function(self) UI.Tip(self, WORDS.theirs, WORDS.theirsSay, { side = "TOP" }) end)
 	own.b.theirs:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 
@@ -1439,11 +1455,9 @@ local function DrawFoot()
 			list[#list + 1] = B.invite
 			first = true
 		end
-		-- These open Blizzard's windows from our code, which would taint its gamepad state.
-		if not UI.PadOn() then
-			if IsGuildLeader() or C_GuildInfo.IsGuildOfficer() then list[#list + 1] = B.control end
-			list[#list + 1] = B.theirs
-		end
+		-- This opens Blizzard's window from our code, which would taint its gamepad state.
+		if not UI.PadOn() and (IsGuildLeader() or C_GuildInfo.IsGuildOfficer()) then list[#list + 1] = B.control end
+		list[#list + 1] = B.theirs
 	end
 	own.status:SetText("")
 	local gap = L.between
@@ -1539,6 +1553,7 @@ Stale = Shop.Later(function() Refresh() end)
 local function Closed()
 	S.open, S.edit = false, nil
 	UI.CopyFieldClose()
+	ns.GuildInvite.Close()
 	if chat.focus and guild.club then C_Club.UnfocusStream(guild.club, chat.focus) end
 	chat.focus, chat.shown = nil, nil
 	for _, s in pairs(own.sections) do s.box:ClearFocus() end
@@ -1569,11 +1584,11 @@ Open = function()
 	Refresh()
 end
 
--- Opens Blizzard's window, with a button on it that comes back to ours.
-Theirs = function()
-	local f = Frame()
-	if not f then return end
+-- Closes ours for Blizzard's window, which is open, and puts a button on that one that comes back to ours. No button in
+-- gamepad mode: hiding Blizzard's window from our code would taint its gamepad state, and B closes it.
+local function Aside(f)
 	Shut()
+	if UI.PadOn() then return end
 	if not own.back then
 		own.back = UI.Button(f, WORDS.back, 150, function()
 			HideUIPanel(Frame())
@@ -1585,20 +1600,54 @@ Theirs = function()
 		f:HookScript("OnHide", function() own.back:Hide() end)
 	end
 	own.back:Show()
-	ShowUIPanel(f)
+end
+
+-- The Communities button's click, after the game's button was pressed (Shy.GameClick). That can't happen in combat.
+Theirs = function()
+	S.theirs = nil
+	local f = Frame()
+	if f and f:IsShown() then
+		if S.open then Aside(f) end
+	elseif InCombatLockdown() then
+		own.status:SetText(UI.Wrap(C.alert, WORDS.fight))
+	end
 end
 
 -- Runs after ToggleGuildFrame, so only for the guild key and the guild button. Anything else that opens Blizzard's
 -- window leaves it open. If Blizzard's window isn't shown here, the key has just closed it.
 local function Toggled()
+	local theirs = S.theirs
+	S.theirs = nil
 	if not (M and M.on) or not IsInGuild() then return end
+	local f = Frame()
+	if theirs then
+		if f and f:IsShown() then Aside(f) end
+		return
+	end
 	-- Hiding Blizzard's window from our code would taint its gamepad state.
 	if UI.PadOn() then return end
-	local f = Frame()
 	if not (f and f:IsShown()) then return end
 	if InCombatLockdown() and f:IsProtected() then return end
 	HideUIPanel(f)
 	if S.open then Shut() else Open() end
+end
+
+-- Gamepad mode keeps Blizzard's guild window (see Toggled). X there opens our invite card, and our footer says so.
+local function PadTheirs()
+	local f = Frame()
+	if not f then return end
+	local on = M ~= nil and M.on == true
+	if not own.padInvite then
+		own.padInvite = {
+			text = function() return IsInGuild() and CanGuildInvite() and WORDS.invite or nil end,
+			run = function() ns.GuildInvite.Toggle(f, nil, InviteFacts) end,
+		}
+		f:HookScript("OnShow", PadTheirs)
+		f:HookScript("OnHide", function() ns.GuildInvite.Close() end)
+	end
+	UI.PadAction(f, "X", on and own.padInvite or nil)
+	local framed = ns.Get("framed")
+	if on or not (framed and framed.on) then UI.PadGame(f, on) end
 end
 
 -- The module
@@ -1610,6 +1659,7 @@ local EVENTS = { "GUILD_ROSTER_UPDATE", "GUILD_MOTD", "GUILD_RANKS_UPDATE", "PLA
 
 local function Hook()
 	hooksecurefunc("ToggleGuildFrame", Toggled)
+	EventUtil.ContinueOnAddOnLoaded("Blizzard_Communities", PadTheirs)
 	Menu.ModifyMenu("MENU_UNIT_COMMUNITIES_GUILD_MEMBER", Extend)
 	local watch = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do watch:RegisterEvent(event) end
@@ -1636,6 +1686,7 @@ local function Hook()
 end
 
 local function Paint(m)
+	PadTheirs()
 	if not S.open then return end
 	S.stale = true
 	Refresh()
@@ -1644,6 +1695,8 @@ end
 local function Clear(m)
 	if m.on then return end   -- only a repaint
 	Shut()
+	ns.GuildInvite.Close()
+	PadTheirs()
 	if own.back then own.back:Hide() end
 end
 

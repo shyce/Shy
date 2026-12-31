@@ -234,12 +234,13 @@ local function Samples()
 	end
 end
 
--- The game's raid frames as its layout in use has them: frame size, whether each group is a row, and `anchor` (nil
--- where the layout can't be read). One reused table, so read it before the next call.
+-- The game's raid frames as its layout in use has them: frame size, whether each group is a row, `anchor` (nil where the
+-- layout can't be read), and `default`: whether they're where the game puts them. One reused table, so read it before the
+-- next call.
 local gamePlan = {}
 local function GamePlan()
 	local plan = gamePlan
-	plan.w, plan.h, plan.rows, plan.anchor = RAID.cell[1] + RAID.seam, RAID.cell[2] + RAID.seam, true, nil
+	plan.w, plan.h, plan.rows, plan.anchor, plan.default = RAID.cell[1] + RAID.seam, RAID.cell[2] + RAID.seam, true, nil, true
 	local layout = P.GameLayout()
 	local index = Enum.EditModeUnitFrameSystemIndices and Enum.EditModeUnitFrameSystemIndices.Raid
 	if not (layout and index) then return plan end
@@ -249,7 +250,7 @@ local function GamePlan()
 	end
 	if not info then return plan end
 	local S, D = Enum.EditModeUnitFrameSetting, Enum.RaidGroupDisplayType
-	plan.w, plan.h, plan.rows, plan.anchor = GAME.w, GAME.h, false, info.anchorInfo
+	plan.w, plan.h, plan.rows, plan.anchor, plan.default = GAME.w, GAME.h, false, info.anchorInfo, info.isInDefaultPosition == true
 	for _, entry in ipairs(info.settings or NONE) do
 		if entry.setting == S.FrameWidth then
 			plan.w = GAME.w + entry.value
@@ -309,8 +310,9 @@ function R.Planned()
 	return Planned(GamePlan())
 end
 
--- A cell's size now: yours, else the last laid one (the plan's, or smaller where the raid outgrew its room). The
--- third return says whether it's yours.
+-- The cell size in the settings: the saved one, else the last laid one (the plan's, or smaller if the raid needs it to fit
+-- its room). The third return is true for a saved size. A saved size is the most a cell gets: in a room that is too small
+-- for it the cells are laid out smaller (Reckon), and `laid` has their size.
 local laid = {}
 function R.Cell()
 	local kept = Kept()
@@ -320,14 +322,20 @@ function R.Cell()
 	return width, height, false
 end
 
--- The raid's room in the console layout in use (Dock:GroupRoom): { left, bottom, right, top } from the screen's
--- bottom middle, `rows` (each group a row) and `foot` (it sits on its foot). nil with no console, or once you moved
--- the box. Then the game's layout gives its place and its frames' size.
-local function Room()
+-- The raid's room: { left, bottom, right, top } from the screen's bottom middle, `rows` (each group a row) and `foot` (it
+-- sits on its foot). It comes from the console layout in use (Dock:GroupRoom). Without one it's the planned room on the
+-- game's layouts (P.GameRoom), as long as the raid frames weren't moved in Edit Mode. nil if they were, if the player
+-- moved the box, or on the game's layouts before P.NewPlaces.
+local gameRoom = {}
+local function Room(plan)
 	if box and HUD.IsPlaced(box) then return nil end
 	local room = Shy.Console.GroupRoom()
 	if room and room[3] - room[1] > 0 and room[4] - room[2] > 0 then return room end
-	return nil
+	if not (plan.default and P.NewPlaces()) then return nil end
+	room = gameRoom
+	room[1], room[2], room[3], room[4] = P.GameRoom()
+	room.rows, room.foot = plan.rows, false
+	return room
 end
 
 -- How many are in each group and in all: the test raid's `size`, else the real raid's. A raid the game won't report
@@ -376,8 +384,8 @@ local function Seating(keep)
 end
 
 -- How many cells across and down. By group, each group with someone in it is a line. By role or class everyone sits
--- in lines of T.db.raid.line.
-local function Span(rows, each, all)
+-- in lines of `line` cells (T.db.raid.line if nil).
+local function Span(rows, each, all, line)
 	if T.db.raid.order == "group" then
 		local filled = 0
 		for g = 1, RAID.groups do
@@ -387,36 +395,70 @@ local function Span(rows, each, all)
 		if rows then return RAID.group, filled end
 		return filled, RAID.group
 	end
-	local line = max(2, min(10, floor(T.db.raid.line + 0.5)))
+	line = line or max(2, min(10, floor(T.db.raid.line + 0.5)))
 	local count = max(1, all)
 	local long, lines = min(count, line), ceil(count / line)
 	if rows then return long, lines end
 	return lines, long
 end
 
--- The biggest cell that fits so many across and down (plus `lines` of pets) in a room `wide` by `tall`.
+-- The biggest cell that fits so many across and down (plus `lines` of pets) in a room `wide` by `tall`. A pet's height is
+-- rounded and has a least (L.PetHeight). Half a unit for each of their lines is kept free for the rounding. Before
+-- P.NewPlaces neither counts: the cells keep the size they had, and the pets may be a little past the room.
 local function Roomed(wide, tall, across, down, lines)
 	local seam = RAID.seam
-	return floor((wide + seam) / across - seam), floor((tall + seam) / (down + (lines or 0) * RAID.pet) - seam)
+	if not P.NewPlaces() then
+		return floor((wide + seam) / across - seam), floor((tall + seam) / (down + lines * RAID.pet) - seam)
+	end
+	local free = tall + seam - (down + lines) * seam
+	local height = floor((free - lines / 2) / (down + lines * RAID.pet))
+	if lines > 0 and height * RAID.pet < L.PET_LEAST then height = floor((free - lines * L.PET_LEAST) / down) end
+	return floor((wide + seam) / across - seam), height
 end
 
--- Whether forty fit `room` that way in cells that still read.
-local function Fits(room, rows)
-	local across, down = Span(rows, Count(ALL))
-	local width, height = Roomed(room[3] - room[1], room[4] - room[2], across, down)
-	return width >= RAID.least[1] and height >= RAID.least[2]
+-- How many cells of the least size fit `room` across and down. s: the box's scale.
+local function Holds(room, s)
+	local seam = RAID.seam
+	local width = room.written and RAID.tight or RAID.least[1]
+	local hair = seam + 0.01   -- a room that fits them exactly may be a rounding error short
+	return floor(((room[3] - room[1]) / s + hair) / (width + seam)), floor(((room[4] - room[2]) / s + hair) / (RAID.least[2] + seam))
 end
 
--- Whether each group is a row (T.db.raid.shape). "auto" follows the layout. In a room that isn't `written`, it takes
--- the other way if forty only fit like that.
-local function Rows(plan, room)
+-- The cells in a line for `all` by role or class: the setting, but no more than fit the room, and enough that the lines
+-- fit it, too. nil by group, without a room, or before P.NewPlaces.
+local function Line(room, rows, all, s)
+	if not room or T.db.raid.order == "group" or not P.NewPlaces() then return nil end
+	local across, down = Holds(room, s)
+	local long, lines = rows and across or down, rows and down or across
+	local line = max(2, min(10, floor(T.db.raid.line + 0.5)))
+	return max(1, min(long, max(line, ceil(max(1, all) / max(1, lines)))))
+end
+
+-- Whether a raid fits `room` that way in cells of the least size or more.
+local function Fits(room, rows, each, all, s)
+	local across, down = Span(rows, each, all, Line(room, rows, all, s))
+	local most, deep = Holds(room, s)
+	return across <= most and down <= deep
+end
+
+-- Whether each group is a row. T.db.raid.shape is used if the raid fits its room that way. "auto" follows the layout. In a
+-- room that isn't `written`, it takes the other way if a raid of forty only fits like that.
+local function Rows(plan, room, each, all, s)
 	local shape = T.db.raid.shape
-	if shape == "rows" then return true end
-	if shape == "columns" then return false end
-	if not room then return plan.rows end
+	if not room then
+		if shape == "auto" then return plan.rows end
+		return shape == "rows"
+	end
 	local rows = room.rows ~= false
-	if room.written then return rows end
-	if not Fits(room, rows) and Fits(room, not rows) then return not rows end
+	if shape == "rows" or shape == "columns" then
+		rows = shape == "rows"
+		if not P.NewPlaces() then return rows end
+	elseif room.written then
+		return rows
+	else
+		each, all = Count(ALL)
+	end
+	if not Fits(room, rows, each, all, s) and Fits(room, not rows, each, all, s) then return not rows end
 	return rows
 end
 
@@ -424,14 +466,16 @@ end
 --   plan, room     the game's layout, the console's room
 --   rows           each group a row
 --   each, all      count per group and in all (Count reuses the table: read it before the next Count)
---   across, down   cells across and down;  lines: lines of pets
---   width, height  a cell;  own: the size is yours
+--   across, down   cells across and down;  line: the most in a line, nil by group or without a room
+--   lines          lines of pets. 0 with no pets shown, or if the room has no space for any
+--   width, height  a cell;  own: a size is saved. It may be larger than width and height
 --   home           where the box hangs from
 local reckoned = {}
 -- Where a reckoned raid sits at its home: left, bottom, right, top from the screen's bottom middle.
 local function Extent(r)
 	local s, seam = box and box:GetScale() or 1, RAID.seam
-	local W, H = (r.across * (r.width + seam) - seam) * s, (r.down * (r.height + seam) - seam) * s
+	local pets = r.lines * (L.PetHeight(r.height) + seam)
+	local W, H = (r.across * (r.width + seam) - seam) * s, (r.down * (r.height + seam) - seam + pets) * s
 	local point, x, y = r.home[1], r.home[3], r.home[4]
 	-- HOME hangs from another screen point when the game's layout can't be read. Convert to bottom middle anyway.
 	if r.home[2] ~= "BOTTOM" then
@@ -444,7 +488,7 @@ local function Extent(r)
 	return left, bottom, left + W, bottom + H
 end
 
--- Outside a console room (the game layout's place or our corner), a raid that would reach into your character's room
+-- Without a room (the raid frames were moved in Edit Mode), a raid that would reach into your character's room
 -- (Dock:Character) is narrowed. Its cells never go under their least.
 local function OutOfYou(r)
 	local zl, zb, zr, zt = Shy.Console.Character()
@@ -463,11 +507,14 @@ end
 local function Reckon(size, petCount)
 	local r = reckoned
 	local plan = GamePlan()
-	local room = Room()
+	local room = Room(plan)
+	local s = box and box:GetScale() or 1
 	r.plan, r.room = plan, room
-	r.rows = Rows(plan, room)
 	r.each, r.all = Count(size)
-	r.across, r.down = Span(r.rows, r.each, r.all)
+	r.rows = Rows(plan, room, r.each, r.all, s)
+	r.each, r.all = Count(size)   -- again: Rows may have counted a raid of forty into the same table
+	r.line = Line(room, r.rows, r.all, s)
+	r.across, r.down = Span(r.rows, r.each, r.all, r.line)
 	r.lines = petCount and max(1, ceil(petCount / r.across)) or 0
 	local kept = Kept()
 	r.own = (kept and kept.w and kept.h and kept.cell == "raid") and true or false
@@ -475,21 +522,26 @@ local function Reckon(size, petCount)
 		r.width, r.height = kept.w, kept.h
 	else
 		r.width, r.height = Planned(plan)
-		if room then
-			local s = box and box:GetScale() or 1
-			local w, h = Roomed((room[3] - room[1]) / s, (room[4] - room[2]) / s, r.across, r.down, r.lines)
-			r.width, r.height = Within(min(r.width, w), min(r.height, h), room.written)
+	end
+	if room and (not r.own or P.NewPlaces()) then
+		local wide, tall = (room[3] - room[1]) / s, (room[4] - room[2]) / s
+		local w, h = Roomed(wide, tall, r.across, r.down, r.lines)
+		-- The members come first. Pets get the lines that are left.
+		while r.lines > 0 and h < RAID.least[2] and P.NewPlaces() do
+			r.lines = r.lines - 1
+			w, h = Roomed(wide, tall, r.across, r.down, r.lines)
 		end
+		r.width, r.height = Within(min(r.width, w), min(r.height, h), room.written)
 	end
 	r.home = Home(plan, room)
 	if not (room or r.own) then OutOfYou(r) end
 	return r
 end
 
--- Where a raid of `size` sits at its home, pets aside: left, bottom, right, top from the screen's bottom middle, then
--- a cell's width and height. For whoever plans the screen round it.
-function R.Stand(size)
-	local r = Reckon(size or 0)
+-- Where a raid of `size` with `petCount` pets (nil: none) sits at its home: left, bottom, right, top from the screen's
+-- bottom middle, then a cell's width and height. For whoever plans the screen round it.
+function R.Stand(size, petCount)
+	local r = Reckon(size or 0, petCount)
 	local s = box and box:GetScale() or 1
 	local l, b, rr, t = Extent(r)
 	return l, b, rr, t, r.width * s, r.height * s
@@ -788,7 +840,8 @@ local function Fit()
 	local r = Reckon(sampling, petCount)
 	local width, height, rows, each = r.width, r.height, r.rows, r.each
 	local across, down = r.across, r.down
-	worn = r.own and (width .. " " .. height) or false
+	local kept = r.own and Kept()
+	worn = kept and (kept.w .. " " .. kept.h) or false
 	laid.w, laid.h = width, height
 	L.RaidCell(width, height)
 	local stamp = L.LAYOUTS.raid.stamp
@@ -853,7 +906,7 @@ local function Fit()
 		if not flow then flow = Header("ShyFramesRaidFlow") end
 		Make(flow, ALL, "f")
 		Size(flow, width, height, stamp)
-		local line = max(2, min(10, floor(T.db.raid.line + 0.5)))
+		local line = r.line or max(2, min(10, floor(T.db.raid.line + 0.5)))
 		along.groupBy = order == "role" and "ASSIGNEDROLE" or "CLASS"
 		along.groupingOrder = order == "role" and ROLES or CLASSES
 		along.unitsPerColumn, along.maxColumns = line, ceil(ALL / line)
@@ -865,7 +918,7 @@ local function Fit()
 	end
 	block.across, block.down = across, down
 	local W, H = across * width + (across - 1) * seam, down * height + (down - 1) * seam
-	if T.db.raid.pets then
+	if T.db.raid.pets and r.lines > 0 then
 		if not pets then pets = Header("ShyFramesRaidPets", true) end
 		Make(pets, PETS, "p", true)
 		local tall = L.LAYOUTS.raidpet.height
@@ -873,12 +926,12 @@ local function Fit()
 		local count = petCount
 		-- Pets in lines as wide as the raid, under it, or over it when it sits on its foot.
 		local a = petsAlong
-		a.point, a.xOffset, a.yOffset, a.unitsPerColumn, a.maxColumns = "LEFT", seam, 0, across, max(1, floor(PETS / across))
+		a.point, a.xOffset, a.yOffset, a.unitsPerColumn, a.maxColumns = "LEFT", seam, 0, across, r.room and r.lines or max(1, floor(PETS / across))
 		a.columnAnchorPoint, a.columnSpacing, a.startingIndex = V, seam, sampling > 0 and 1 - count or 1
 		Lay(pets, a, corner, 0, sign * (H + seam))
 		pets.pets = true
 		standing[#standing + 1] = pets
-		laid.petLines = max(1, ceil(count / across))
+		laid.petLines = r.lines
 		H = H + laid.petLines * (tall + seam)
 	elseif pets then
 		pets:Hide()
@@ -1062,7 +1115,8 @@ function Reshape(wider, taller, phase, point)
 	if phase == "start" then
 		held = nil
 		if InCombatLockdown() then return end
-		local width, height = R.Cell()
+		local width, height = laid.w, laid.h
+		if not width then width, height = R.Cell() end
 		held = { w = width, h = height, hold = HUD.Hold(box, point), placed = HUD.IsPlaced(box) }
 		Measure(width, height)
 	end
@@ -1078,11 +1132,24 @@ function Reshape(wider, taller, phase, point)
 	if phase ~= "stop" then return end
 	held = nil
 	if not (free and s.width) then return end   -- it never moved, or combat ended it
-	if width ~= s.w or height ~= s.h then Keep(width, height) end
+	local placed = s.placed
+	if width ~= s.w or height ~= s.h then
+		Keep(width, height)
+		-- Dragged larger than its room: the place is saved as the player's, too, so the raid keeps this size.
+		if not placed then
+			local r = Reckon(sampling, Pets(sampling))
+			placed = r.room ~= nil and (r.width < width or r.height < height)
+			if placed then
+				-- "auto" follows the room's shape, and a placed raid has no room. Save the shape that was dragged.
+				if T.db.raid.shape == "auto" then T.db.raid.shape = r.rows and "rows" or "columns" end
+				HUD.Act.Remember(box)
+			end
+		end
+	end
 	R.Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 	-- A placed box keeps the edges the handle didn't move. One at its home stays there at its new size.
-	if s.placed then s.hold(true) else HUD.Apply(box) end
+	if placed then s.hold(true) else HUD.Apply(box) end
 end
 
 -- The raid box's controls on the Edit Mode panel: cell width and height, each applied on slider release, and
@@ -1109,8 +1176,8 @@ function Panel(panel, Put, group, width)
 						R.SetCell(w, h)
 					end })
 		end
-		own.width = Knob("Cell width", 1, "How wide each raid member's frame is.")
-		own.height = Knob("Cell height", 2, "How tall each raid member's frame is.")
+		own.width = Knob("Cell width", 1, "The widest each raid member's frame gets.")
+		own.height = Knob("Cell height", 2, "The tallest each raid member's frame gets.")
 		own.pick = UI.Button(panel, "Arrangements", width, function() R.Pick() end)
 		local sizes = {}
 		for _, size in ipairs(R.SIZES) do sizes[#sizes + 1] = { value = size, text = size .. " players" } end

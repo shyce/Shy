@@ -15,7 +15,9 @@
 --                                  was the same thing to the same piece, as when you hold down a key
 --   Undo.Whole(words, fn)          runs fn, and records whatever it changes on the screen as one step
 --   Undo.Keeper{ id, title, take, put, home }   includes something that isn't saved in ShyCoreDB.hud. take() returns
---                                  its state (a value or a table), put(kept) restores it, home() (optional) resets it
+--                                  its state (a value or a table), put(kept) restores it, home() (optional) resets it.
+--                                  With the id of a piece it's part of that piece's steps. like (optional): the same
+--                                  text for keepers of one state, so that Editor.Waiting counts it once
 --   Undo.Restart()                 clears the history
 -- Bus: "SHY_HUD_UNDO" when Says() may have changed.
 

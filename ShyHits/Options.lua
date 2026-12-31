@@ -1,4 +1,4 @@
--- Settings: where the numbers show, how they look, what you gain, and whose hits you see in a group.
+-- Settings: where the numbers show, whose hits you see, how they look, and what you gain.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -54,6 +54,15 @@ T:Settings({
 		desc = "Your heals show by a friend's nameplate. If there isn't one, they show on their party frame, or by you." },
 	Shy.Settings.Layout("Move the numbers that show by you."),
 
+	{ section = "Whose hits" },
+	{ key = "solo", label = "On your own", words = "solo alone others strangers players only mine", items = WHOSE, enabled = Plates,
+		desc = "Pick Only yours to hide the hits of strangers fighting around you." },
+	{ key = "party", label = "In a party", words = "group others strangers only mine", items = WHOSE, enabled = Plates,
+		desc = "Only yours hides your party's hits, and those of strangers nearby." },
+	{ key = "raid", label = "In a raid", words = "group others strangers only mine", items = WHOSE, enabled = Plates,
+		desc = "The same for a raid, where everyone's hits are a lot to look at." },
+	{ note = "\"Only yours\" follows your combat log. Someone else's hit can still slip in. Your pet's hits come from the default numbers." },
+
 	{ section = "How they look" },
 	{ key = "motion", piece = "shyhits-you", label = "Animation", enabled = On,
 		items = {
@@ -84,12 +93,7 @@ T:Settings({
 	{ key = "gainHonor", label = "Honor", enabled = On,
 		desc = "Honor from kills and awards." },
 
-	{ section = "In a group" },
-	{ key = "party", label = "In a party", items = WHOSE, enabled = Plates,
-		desc = "Whose hits you see on nameplates in a party." },
-	{ key = "raid", label = "In a raid", items = WHOSE, enabled = Plates,
-		desc = "The same for a raid, where everyone's hits are a lot to look at." },
+	{ section = "Default numbers" },
 	{ key = "gameFont", label = "Font on default numbers",
 		desc = "The game's combat text uses the same rounded font. It changes the next time you log in." },
-	{ note = "The game doesn't say whose hit is whose. \"Only yours\" is a close guess, and your pet's hits come from the default numbers." },
 })

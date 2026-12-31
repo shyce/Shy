@@ -2501,7 +2501,9 @@ function ns.CreateCard(parent, onResize)
 
 	-- The lead's caption: why this stop is first. Also returns a color, or nil for the default.
 	local function Caption(self, stop)
-		if stop and stop.urgent then
+		if stop and stop.staged and stop.caption then
+			return stop.caption
+		elseif stop and stop.urgent then
 			return stop.caption or "ON YOUR WAY"
 		elseif self.full then
 			return ns.Run and ns.Run.Caption(G.current) or G.current and G.current.name:upper() or "YOUR GUIDE"
@@ -2525,6 +2527,7 @@ function ns.CreateCard(parent, onResize)
 		end
 		return ""
 	end
+	ns.CardCaption = ns.CardCaption or Caption   -- for Staged.lua
 
 	-- Sorts the route's stops (all) for Lay. Returns the stops with a row, the zones (folds) for the rest of the log, the
 	-- number of stops that aren't zones, guide steps or tray errands, and the tray's errands.
@@ -2956,8 +2959,8 @@ function ns.CreateCard(parent, onResize)
 
 	-- Places the scrolling body and returns its height. top: its place on the card. tall: the height of its content.
 	-- below: the height of what goes under it. It scrolls when self.room() is too small, but never gets shorter than
-	-- BODY_LEAST, unless its content is.
-	local BODY_LEAST = 96
+	-- BODY_LEAST, unless its content is. While self.most() returns a limit, it can get down to BODY_TIGHT to stay in it.
+	local BODY_LEAST, BODY_TIGHT = 96, 72
 	local function Body(self, top, tall, below)
 		local area = self.body
 		self.bodyTop = top
@@ -2971,12 +2974,14 @@ function ns.CreateCard(parent, onResize)
 		local view = tall
 		if room then
 			local left = room - top - below
+			local most = self.most and self.most()
+			local least = most and math.max(BODY_TIGHT, math.min(BODY_LEAST, most - top - below)) or BODY_LEAST
 			-- Never taller than its content: in a window you made taller, the spare room is at the bottom (Lay).
-			view = math.max(math.min(tall, BODY_LEAST), math.min(tall, left))
+			view = math.max(math.min(tall, least), math.min(tall, left))
 			-- Until you size the window, only the first few items show and the rest scrolls. card.few is their height,
 			-- measured once. card.fourth is used until then.
 			local few = not self.sized() and (self.few or self.fourth)
-			if few then view = math.max(math.min(tall, BODY_LEAST), math.min(view, few)) end
+			if few then view = math.max(math.min(tall, least), math.min(view, few)) end
 		end
 		-- While it can't scroll in combat, content that got shorter keeps its old range, so nothing jumps.
 		local reach = tall
@@ -3433,10 +3438,21 @@ function ns.CreateCard(parent, onResize)
 		y = Zones(self, folds, y, RowFor)
 		local strip = ns.XP.Strip(self)
 		local trayHead = ZONE.HeadingTall(HEADING_ROW)
-		local trayTall = (#watched > 0 and (trayHead + #watched * ZONE.watch.row + 4) or 0)
-			+ (#tray > 0 and (trayHead + #tray * BARE_ROW + 4) or 0)
-		local tall = y
-		local view = Body(self, bodyTop, tall, (strip and ns.XP.Height() + 4 or 6) + trayTall)
+		local watchTall = #watched > 0 and (trayHead + #watched * ZONE.watch.row + 4) or 0
+		local below, tall = (strip and ns.XP.Height() + 4 or 6) + watchTall, y
+		local function TrayTall(n) return n > 0 and (trayHead + n * BARE_ROW + 4) or 0 end
+		-- With too little room for the steps and all errands, the last errands are left out.
+		local most, errands = self.most and self.most(), #tray
+		while most and errands > 0 and bodyTop + math.min(tall, BODY_LEAST) + below + TrayTall(errands) > most do
+			errands = errands - 1
+		end
+		if errands < #tray then
+			local some = {}
+			for i = 1, errands do some[i] = tray[i] end
+			tray = some
+		end
+		local trayTall = watchTall + TrayTall(errands)
+		local view = Body(self, bodyTop, tall, below + TrayTall(errands))
 		y = bodyTop + view
 		-- Where to scroll. If GuideWindow.lua asks for a step (Wanted), there. If the lead changed, back to the top with a
 		-- short fade, or to the current step while the guide's earlier steps are open. Otherwise the step at the top
@@ -4046,17 +4062,24 @@ function ns.TakeHint(stop)
 end
 
 -- The header's "Back to guide" button. Returns its text, what a click does, and its color (nil: the default), or nil
--- when you're already following your guide. It undoes one thing at a time: a stop another addon added (ns.Plan.Lead),
--- your own route, steps you picked, then a dungeon run or quest chain (Run.lua).
+-- when you're already following your guide. It undoes one thing at a time: an errand you chose that leads now, a stop
+-- another addon added (ns.Plan.Lead), your own route, steps you picked, any other choice (R.LetGoChosen), a place only
+-- the arrow points at, then a dungeon run or quest chain (Run.lua).
 function ns.WayBack()
+	local home = ns.Following() and "Back to guide" or "Back to zone"
+	local errand = R.LetGoChosen(true)
+	if errand then return home, errand end
 	local plan = ns.Plan and ns.Plan.List and ns.Plan.List()
 	local own = plan and plan[1] and plan[1].owner and plan[1]
 	if own then
-		local words = plan[2] and "Back to your route" or ns.Following() and "Back to guide" or "Back to zone"
+		local words = plan[2] and "Back to your route" or home
 		return words, function() ns.Plan.LetGo(own.id, "back") end, Shy.Theme.SIGN[own.ink]
 	end
-	if plan and plan[1] then return ns.Following() and "Back to guide" or "Back to zone", ns.Plan.Clear end
+	if plan and plan[1] then return home, ns.Plan.Clear end
 	if R.StepTaken() then return "Back to guide", R.LetGoTaken end
+	local chosen = R.LetGoChosen()
+	if chosen then return home, chosen end
+	if ns.Arrow and ns.Arrow.Astray() then return home, ns.Arrow.Back end
 	if ns.Run and ns.Run.Doing() then return ns.Run.BackWords(true), ns.Run.Stop end
 	return nil
 end
@@ -4541,7 +4564,7 @@ function ns.SetupCard()
 	--   past         how far the handles reach outside its edge
 	--   share, room  the default height limit: this share of the screen's height, but at least room
 	--   settle       seconds after login before the first items are measured, so the route is ready
-	local SIZE = { least = 230, most = 520, short = 120, past = 5, share = 0.5, room = 240, settle = 5 }
+	local SIZE = { least = Shy.HUD.COLUMN_LEAST, most = 520, short = 120, past = 5, share = 0.5, room = 240, settle = 5 }
 	local least = { SIZE.least, SIZE.short }   -- the grip's minimum size. Laid updates the height.
 	local given            -- the width ShyDock's deck wants, while the card is in it
 	local flown            -- the last size from the grip, { w, h } in the box's units
@@ -4549,6 +4572,9 @@ function ns.SetupCard()
 	local worn = false     -- the height limit of the last fill
 	local wornSized        -- whether that limit was a height you set
 	local capped           -- the height limit from a layout, in UIParent units, or nil
+	-- While a layout has less room than usual: the height down to the room's foot, and how much is missing, in UIParent
+	-- units. Otherwise nil. See box.room.
+	local tight, missing
 	-- The size and place the HUD saved for the box.
 	local function Kept()
 		local hud = Shy.core and Shy.core.db and Shy.core.db.hud
@@ -4578,10 +4604,20 @@ function ns.SetupCard()
 		local scale = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
 		return math.min(tall, math.max(SIZE.short, math.floor(capped / (scale > 0 and scale or 1) + 0.5)))
 	end
+	local function Units(tall)
+		local scale = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		return tall / (scale > 0 and scale or 1)
+	end
+	-- The height you set. While `tight` is set it ends where the room does, or where it ended before if that's lower. The
+	-- saved height doesn't change.
+	local function Within(most)
+		if not (most and tight) or sizing then return most end
+		return math.min(most, math.max(Units(tight), most - Units(missing)))
+	end
 	-- Fills the card again if its width or height limit changed.
 	local function Wear()
 		if not card then return end
-		local wide, most = Wide(), Most()
+		local wide, most = Wide(), Within(Most())
 		local room, sized = most or Capped(Share()), most ~= nil
 		local fit = math.abs(card:GetWidth() - wide) >= 0.5
 		if not fit and room == worn and sized == wornSized then return end
@@ -4753,13 +4789,23 @@ function ns.SetupCard()
 	-- Whether you sized the card, and how tall it may get. A height you set always wins, in the deck too.
 	card.sized = function() return Most() ~= nil end
 	card.room = function()
-		return Most() or Capped(Share())
+		return Within(Most()) or Capped(Share())
+	end
+	-- The height the card has to stay in, even if errands have to be left out for it. nil: no such limit.
+	card.most = function()
+		if not tight or sizing or (missing or 0) <= 0 and Most() then return nil end
+		return Within(Most()) or Units(tight)
 	end
 	-- A layout calls this to limit how tall the card gets by itself, in UIParent units. nil removes the limit. It doesn't
 	-- affect a height you set.
-	box.room = function(tall)
-		if capped == tall then return end
-		capped = tall
+	--   most, less   only while something else takes part of the card's room, like the open menu: the height down to the
+	--                room's foot, and how much is taken. The card stays inside of `most`, also with a height you set
+	box.room = function(tall, most, less)
+		if capped == tall and tight == most and missing == less then return end
+		local was = tight
+		capped, tight, missing = tall, most, less
+		-- Wear only looks at the size, and errands may have to come or go at the same size.
+		if was ~= most then worn = false end
 		Wear()
 	end
 	-- True while the body must not scroll: in combat with GuideButtons.lua's buttons showing, since they can't move.

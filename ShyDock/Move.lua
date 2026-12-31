@@ -2,13 +2,13 @@
 --
 -- Our cooldown manager (the "cockpit") is a panel, its plate, with the game's frames placed on it: cooldown rows, health
 -- and power, stance bar, cast bar. Each frame is a HUD box with no mover, placed by Layout.Seat. One invisible box, the
--- handle, covers the whole group and is what you drag. Its place is saved in T.db.cockpit (height, percent of the
--- screen) and T.db.cockpitX, not in Edit Mode.
+-- handle, covers the room the whole group can fill (Layout.FullRoom) and is what you drag. Its place is saved in
+-- T.db.cockpit (height, percent of the screen) and T.db.cockpitX, not in Edit Mode.
 --
 -- Tracked bars off the plate have a second handle, and ns.char.barsAt once you drag it.
 --
--- A piece you take out (Pieces.lua) or move in Edit Mode is loose: ns.char.loose[key] is true, or "wait" while it's
--- taken out and not placed yet. It's an ordinary HUD box until you put it back, reset it in Edit Mode or set up again.
+-- A piece you take out (Pieces.lua) or move in Edit Mode is loose: ns.char.loose[key] is set. It's an ordinary HUD box
+-- until you put it back, reset it in Edit Mode or set up again.
 --
 -- The game's frames are adopted with `plain`, so moving them never runs Edit Mode code. The stance bar is protected and
 -- waits for combat to end.
@@ -37,6 +37,9 @@ local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE
 -- The only piece that isn't in Layout.ROWS.
 local TOTEMS = { key = "totems", frame = "MultiCastActionBarFrame", group = "special" }
 
+-- How far under the cooldown manager Waiting looks for pieces left there.
+local KEPT_REACH = 60
+
 local handle
 -- The tracked bars' handle, and their rect while they're off the plate (nil while they're on it).
 local BARS_ID = "shydock-bars"
@@ -48,8 +51,16 @@ local FREE = { cast = true }
 M.FREE = FREE
 -- Where the plate is inside the handle (dx, dy), the handle's size (w, h) and the plate's (bw, bh).
 local hold = { dx = 0, dy = 0, w = 0, h = 0, bw = 300, bh = 79 }
+-- The example cooldowns in Edit Mode (DrawExample).
+--   on: whether HUD wants the example. frame: holds the icons, a child of the handle.
+--   c, now, left, bottom: what it was last drawn from (nil: not drawn yet). drawnOn: `on` at that time.
+--   icons: the icons made so far. ROWS: the rows that get one, with their name in V.Pictures.
+local example = { on = false, icons = {}, ROWS = { { key = "essential", pictures = "gems" },
+	{ key = "utility", pictures = "utility" }, { key = "buffs", pictures = "buffs" } } }
 -- The boxes on the plate that ShyDock creates: key -> HUD box id.
 local OWN = { swing = "shydock-swing" }
+-- The handle while every piece is out: its width and height. It's just above the cooldown manager's place then.
+local EMPTY = { w = 170, h = 26 }
 -- The picker's state.
 --   aim: the pick being put on. held: what was on before the first unsaved pick. owed: an undo to run after combat.
 --   laid: counts "Put it back", so undo sees it as a change even though the layout and size are the same.
@@ -61,6 +72,14 @@ local carry = {}
 local lipped = false
 
 -- Placing the pieces
+
+-- An on/off switch for Edit Mode, for a setting of ours.
+local function Switch(setting)
+	return {
+		get = function() return T.db[setting] and true or false end,
+		set = function(on) Shy.Settings.Change("Dock", setting, on and true or false) end,
+	}
+end
 
 -- Runs on every Sync, because the cooldown rows load on demand.
 local function Adopt(key, name, group)
@@ -86,11 +105,19 @@ local function Adopt(key, name, group)
 	})
 	-- No mover until Seat gives it one.
 	HUD.SetStill(piece.box, true)
-	piece.box.menu = function(root)
-		if ns.Pieces then ns.Pieces.Menu(root, piece) end
-	end
+	local setting = key == "display" and "display" or ns.Layout.ROW_ON[key]
+	piece.box.switch = setting and Switch(setting) or nil
+	local writes = ns.Layout.WRITES[key]
+	local viewer = Enum.EditModeCooldownViewerSetting
+	local limit = key == "buffs" and viewer and viewer.IconLimit or nil
+	piece.box.hidesRow = writes and function(row)
+		return writes[row] == true or (limit ~= nil and row == limit and not ns.char.loose[key])
+	end or nil
 	pieces[#pieces + 1] = piece
-	if ns.Pieces then ns.Pieces.Watch(piece) end
+	if ns.Pieces then
+		ns.Pieces.Watch(piece)
+		ns.Pieces.Undoes(key, piece.box.id, piece.title)
+	end
 end
 
 local function AdoptAll()
@@ -121,23 +148,34 @@ end
 
 M.Unused = Unused
 
--- The place for a piece you took out from a menu and haven't moved yet: centred under the cooldown manager, or under
--- the last piece waiting there. `below` is the bottom of that piece, or nil for the first. Returns the anchor and the
--- new `below`.
+-- The place for a piece you took out from a menu and haven't moved yet: centred under the cooldown manager and the pieces
+-- left there ("kept" in Pieces.lua), or under the last piece waiting there. `below` is the bottom of that piece, or nil
+-- for the first. Returns the anchor and the new `below`.
 local function Waiting(box, key, c, below)
 	if not below then
 		local _, bottom = Union(c)
 		below = bottom
+		-- After P.SeparateAll the cast bar is the lowest piece without health and power, the bottom row with them.
+		for _, piece in ipairs(pieces) do
+			local how = ns.char.loose[piece.key]
+			-- A parked piece isn't placed. Measuring one here would move it further down on each pass.
+			if (how == "kept" or (how and piece.key == "cast")) and ns.Placed(piece.box) then
+				local l, b, w = HUD.Act.Rect(piece.box)
+				-- Only over the same ground.
+				local middle = UIParent:GetWidth() / 2 + c.x
+				if l and b < below and b > below - KEPT_REACH and l < middle + EMPTY.w and l + w > middle - EMPTY.w then below = b end
+			end
+		end
 	end
 	local h = box:GetHeight() * (c.scales[key] or c.scale or 1)
 	local foot = below - ns.Layout.UNITS.CLEAR - h
 	return { "BOTTOM", "BOTTOM", c.x, foot }, foot
 end
 
--- Places every piece from the plan `c`, or gives them back to the game's anchors with nil. Pieces on the plate have no
--- mover unless it's taken apart. Returns true if any piece's place or scale changed.
+-- Places every piece from the plan `c`, or gives them back to the game's anchors with nil. Pieces on the plate are still:
+-- Edit Mode shows their movers only while the cooldown manager is picked (HUD.SetPart). Returns true if any piece's place
+-- or scale changed.
 local function Seat(c)
-	local apart = ns.Pieces ~= nil and ns.Pieces.Apart()
 	local moved = false
 	local below   -- see Waiting
 	lipped = c ~= nil and c.bare == true
@@ -150,7 +188,7 @@ local function Seat(c)
 			home, below = Waiting(piece.box, piece.key, c, below)
 		end
 		local hasHome = pt ~= nil or home ~= nil
-		HUD.SetStill(piece.box, hasHome and (not apart or Unused(piece.key)) and not FREE[piece.key])
+		HUD.SetStill(piece.box, pt ~= nil and not FREE[piece.key])
 		-- c.scales has a scale per piece that keeps its size on whole pixels.
 		local scale = hasHome and (c.scales[piece.key] or c.scale) or nil
 		local same = pt ~= nil and SamePoint(piece.box.given, pt, "BOTTOM", px, py) or (pt == nil and Same(piece.box.given, home))
@@ -165,8 +203,7 @@ local function Seat(c)
 			local point, x, y = nil, nil, nil
 			if c and not ns.char.loose[key] then point, x, y = ns.Layout.Seat(key, c) end
 			if point then
-				-- The swing timer shares the cast bar's row, so it has no mover while the cast bar is there.
-				HUD.SetStill(box, not apart or (key == "swing" and not ns.char.loose.cast))
+				HUD.SetStill(box, true)
 				local scale = c.scales[key] or c.scale
 				if not SamePoint(box.defaultPoint, point, "BOTTOM", x, y) or box.givenScale ~= scale then
 					HUD.SetHome(box, { point, "BOTTOM", x, y }, scale)
@@ -208,8 +245,8 @@ function Union(c)
 	local l, b, r, t = box[1], box[2], box[3], box[4]
 	for _, def in ipairs(ns.Layout.ROWS) do
 		local key = def.key
-		-- Skips pieces that aren't on the plate: tracked bars placed apart, and the stance bar in a bare plan.
-		if not ns.char.loose[key] and not (key == "bars" and c.barsApart) and not (key == "stances" and c.bare) then
+		-- Skips pieces that aren't on the plate: tracked bars placed apart, and the stance bar where a plan has it elsewhere.
+		if not ns.char.loose[key] and not (key == "bars" and c.barsApart) and not (key == "stances" and c.stancesOff) then
 			-- The cast bar and the health and power bars count even while hidden, the rest only while they show.
 			local held = (key == "cast" or key == "display") and T:CockpitHolds(key) or ns.Layout.RowRect(def) ~= nil
 			if held then l, b, r, t = Add(l, b, r, t, c.rects[RECT[key] or key]) end
@@ -242,10 +279,83 @@ local function BarsHome(c)
 	return c and c.barsApart and not ns.char.loose.bars and c.rects.barsWing or nil
 end
 
--- Moves both handles over what they drag.
-local function Home(c)
+-- Shows icon `i` of the example at x, y (its bottom left, from the handle's), and creates it the first time.
+function example.Put(i, texture, x, y, size)
+	local tile = example.icons[i]
+	if not tile then
+		tile = CreateFrame("Frame", nil, example.frame)
+		tile.icon = tile:CreateTexture(nil, "ARTWORK")
+		tile.icon:SetAllPoints()
+		example.icons[i] = tile
+	end
+	tile:SetSize(size, size)
+	tile:ClearAllPoints()
+	tile:SetPoint("BOTTOMLEFT", handle, "BOTTOMLEFT", x, y)
+	tile.icon:SetTexture(texture)
+	if tile.slot then
+		tile.slot:Set({ to = tile.icon, size = size, hover = false })
+	else
+		tile.slot = Shy.Slot.New(tile, { to = tile.icon, size = size, hover = false })
+		tile.slot:Icon(tile.icon)
+	end
+	tile:Show()
+end
+
+-- Draws the cooldowns and tracked buffs you have where they'll be, for joined rows that are switched on but hidden now
+-- (hidden out of combat, or no buff up). left, bottom: the handle's corner, in the plan's coordinates.
+local function DrawExample(c, now, left, bottom)
+	if example.c == c and example.now == now and example.left == left and example.bottom == bottom
+		and example.drawnOn == example.on then return end
+	example.c, example.now, example.left, example.bottom, example.drawnOn = c, now, left, bottom, example.on
+	local frame, used = example.frame, 0
+	local on = example.on and not c.bare and not (ns.Pieces and ns.Pieces.AllOut())
+	if on and not frame then
+		frame = CreateFrame("Frame", nil, handle)
+		frame:SetAllPoints()
+		example.frame = frame
+	end
+	if not frame then return end
+	frame:SetShown(on)
+	if not on then return end
+	local m, present, across = c.m, c.present, ns.Layout.VIEWER.across
+	for _, row in ipairs(example.ROWS) do
+		local key = row.key
+		local n = key == "buffs" and now.tracked or now.count[key] or 0
+		if present[row.pictures] and not ns.char.loose[key] and not now.shown[key] and n > 0 then
+			local pictures = ns.Vessel.Pictures(row.pictures, n)
+			for i = 1, min(n, #pictures) do
+				local x, y, size
+				if key == "essential" then
+					x, y, size = c.gemsLeft + (i - 1) * (m.gem + m.gemGap), c.gems, m.gem
+				elseif key == "utility" then
+					local line = math.floor((i - 1) / across)
+					x, size = c.utilityLeft + (i - 1) % across * (m.tile + m.tileGap), m.tile
+					y = c.rects.utility[4] - size - line * (m.tile + m.tileGap)
+				else
+					x, y, size = c.buffsRight - i * (m.buff + m.buffGap) + m.buffGap, c.buffs, m.buff
+				end
+				used = used + 1
+				example.Put(used, pictures[i], x - left, y - bottom, size)
+			end
+		end
+	end
+	for i = used + 1, #example.icons do example.icons[i]:Hide() end
+end
+
+-- Moves both handles over what they drag. Only runs in Edit Mode. now: what the plan `c` was made from.
+local function Home(c, now)
 	local box = c.rects.box
 	local l, b, r, t = Union(c)
+	do
+		-- Kept on the screen, because the handle is clamped to it and would no longer be where the pieces are.
+		local x1, y1, x2, y2 = ns.Layout.FullRoom(now, c)
+		local half = UIParent:GetWidth() / 2
+		l, b, r, t = Spread(l, b, r, t, max(-half, x1), max(0, y1), min(half, x2), min(UIParent:GetHeight(), y2))
+	end
+	if ns.Pieces and ns.Pieces.AllOut() then
+		local x = c.lipX or c.x
+		l, b, r, t = x - EMPTY.w / 2, c.above, x + EMPTY.w / 2, c.above + EMPTY.h
+	end
 	hold.dx, hold.dy, hold.w, hold.h = box[1] - l, box[2] - b, r - l, t - b
 	hold.bw, hold.bh = box[3] - box[1], box[4] - box[2]
 	-- T.db.cockpit is the height of c.top, which is above the plate's top edge.
@@ -256,6 +366,7 @@ local function Home(c)
 	if not SamePoint(handle.defaultPoint, "BOTTOMLEFT", "BOTTOM", l, b) then
 		HUD.SetHome(handle, { "BOTTOMLEFT", "BOTTOM", l, b })
 	end
+	DrawExample(c, now, l, b)
 	local hadBars = barsHome ~= nil
 	local home = BarsHome(c)
 	barsHome = home
@@ -309,6 +420,7 @@ function M.Sync()
 	EditShown(ns.Layout.Plated())
 	if not ns.Layout.Plated() then
 		Seat(nil)
+		if ns.Pieces then ns.Pieces.Assign(nil) end
 		barsHome = nil
 		HUD.Update(bars)
 		return
@@ -317,10 +429,10 @@ function M.Sync()
 	local c = ns.Layout.Cockpit(now)
 	if ns.Pieces and ns.Pieces.Tidy then ns.Pieces.Tidy(c) end
 	local moved = Seat(c)
-	if HUD.IsUnlocked() and not HUD.IsDragging(handle) and not HUD.IsDragging(bars) then Home(c) end
+	if ns.Pieces then ns.Pieces.Assign(c) end
+	if HUD.IsUnlocked() and not HUD.IsDragging(handle) and not HUD.IsDragging(bars) then Home(c, now) end
 	-- If nothing moved, this plan is still right and the plate is drawn from it. Measure makes a new one.
 	if moved or not ns.Cockpit.MeasureFrom then ns.Cockpit.Measure() else ns.Cockpit.MeasureFrom(now, c) end
-	if ns.Pieces then ns.Pieces.Refresh(c) end
 end
 
 -- Runs Sync next frame, and again after SETTLE seconds, once the rows have their final width. Returns true if a Sync is
@@ -468,7 +580,11 @@ end
 -- The handle's right-click menu. The section heading needs a row above it, or it runs into the menu's title.
 local function Menu(root)
 	if ns.Pieces then
-		root:CreateButton(ns.Pieces.Apart() and "Put together" or "Take apart", function() ns.Pieces.Toggle() end)
+		local out = ns.Pieces.AllOut()
+		root:CreateButton(out and "Put together" or "Separate pieces", function()
+			ns.Pieces.SetWay(out and "together" or "separate")
+			Shy.Settings.Refresh()
+		end)
 	end
 	local headed = false
 	for _, piece in ipairs(pieces) do
@@ -657,8 +773,15 @@ do
 	fights:SetScript("OnEvent", function(_, event)
 		if event == "PLAYER_REGEN_DISABLED" then
 			pick.aim = nil   -- Layout.Wear drops a pick when combat starts
-		elseif pick.owed then
-			Put(pick.owed)
+			-- InCombatLockdown() is still false in this event, so the stance bar can leave its resting place now. Next
+			-- frame is too late.
+			ns.Layout.Fight(true)
+			local plan = ns.Cockpit.Plan()
+			if plan and plan.rest and not plan.bare then M.Sync() end
+		else
+			ns.Layout.Fight(false)
+			if ns.Layout.Plated() then M.Touch() end
+			if pick.owed then Put(pick.owed) end
 		end
 		Paint()
 	end)
@@ -813,7 +936,7 @@ local function Enter()
 	M.Touch()   -- the plan leaves room for the cast bar while Edit Mode is open
 	if ns.Layout.Plated() then
 		local _, now = ns.Layout.Plan()
-		Home(ns.Layout.Cockpit(now))
+		Home(ns.Layout.Cockpit(now), now)
 	else
 		handle:Hide()
 		barsHome = nil
@@ -834,11 +957,15 @@ function M.Start()
 		width = box.w, height = box.h,
 		point = { "BOTTOMLEFT", "BOTTOM", -box.w / 2, 300 },   -- placeholder until Home
 		shown = function() return false end,                    -- only in Edit Mode
-		-- Taken apart, there is one mover per piece instead.
-		away = function() return ns.Pieces ~= nil and ns.Pieces.Apart() end,
+		sample = function(on)
+			example.on = on == true
+			if example.c then DrawExample(example.c, example.now, example.left, example.bottom) end
+		end,
 	})
 	M.handle = handle
+	M.example = example
 	handle.menu = Menu
+	if ns.Pieces then handle.partSet = ns.Pieces.set end
 	-- Logging out during a drag can leave a saved place.
 	HUD.Forget(handle, true)
 	bars = HUD.Create({
@@ -846,14 +973,17 @@ function M.Start()
 		width = 240, height = 40,
 		point = { "BOTTOMLEFT", "BOTTOM", -120, 300 },   -- placeholder until Home
 		shown = function() return false end,              -- only in Edit Mode
-		away = function() return barsHome == nil or (ns.Pieces ~= nil and ns.Pieces.Apart()) end,
+		away = function() return barsHome == nil end,
+		switch = Switch("trackedBars"),
 	})
 	M.bars = bars
+	if ns.Pieces then ns.Pieces.Undoes(ns.Pieces.BARS_AT, BARS_ID, "Tracked bars") end
 	HUD.Forget(bars, true)
 	bars.ownSize = true
 	bars.menu = function(root)
 		local back = root:CreateButton("Back to its place", function()
 			ns.char.barsAt = nil
+			if ns.Pieces then ns.Pieces.Noted(bars, "put back") end
 			M.Sync()
 			Shy.Settings.Refresh()
 		end)

@@ -141,8 +141,28 @@ local function Spot(point, width, height)
 	return UIParent:GetWidth() * across + point[3] - width * x, UIParent:GetHeight() * up + point[4] - height * y
 end
 
+-- How far down the game's side bars have to go to end under the minimap, in UIParent units. The game shrinks them to the
+-- room there but doesn't move them, so on a low screen their top is over a minimap with a header. They never go lower
+-- than the menu and bags.
+local UNDER = { map = 10, menu = 4 }
+local function Drop(left, bottom, right, top, l, b, r)
+	if r <= left or l >= right or b >= top + UNDER.map then return 0 end
+	local _, _, _, menu = Shy.UI.ScreenRect(MicroButtonAndBagsBar, true)
+	return max(0, min(top + UNDER.map - b, bottom - (menu or 0) - UNDER.menu))
+end
+-- The same for a card of a layout you don't use (ShyDock). l, b, r: the minimap's left, bottom and right edge there.
+function T:SideDrop(left, bottom, right, top, l, b, r)
+	return self:IsOn() and Drop(left, bottom, right, top, l, b, r) or 0
+end
+local function Lower(frame, left, bottom, right, top)
+	if frame ~= MultiBarRight and frame ~= MultiBarLeft then return 0 end
+	if not (frame.IsInDefaultPosition and frame:IsInDefaultPosition()) then return 0 end
+	local l, b, r = Shy.UI.ScreenRect(MinimapCluster, true)
+	return l and Drop(left, bottom, right, top, l, b, r) or 0
+end
+
 -- Returns the size, spacing and position of the first n buttons, or nil if one can't be read. left and bottom are the
--- corner of the position, in UIParent units.
+-- corner of the position, in UIParent units. stacked: it's in the game's stack over the main bar.
 local function Measure(game, n)
 	local rects = Rects(game.cells, n)
 	if not rects then return nil end
@@ -154,7 +174,11 @@ local function Measure(game, n)
 	for _, r in ipairs(rects) do
 		left, bottom, right, top = min(left, r[1]), min(bottom, r[2]), max(right, r[3]), max(top, r[4])
 	end
-	return { size = Exact(size), spacing = Exact(gap or 0), left = left, bottom = bottom,
+	-- Bars 2 and 3 of the game's stack always leave room for the experience bar, whether it shows now or not.
+	local up = ns.Stack.Missing(game.frame)
+	local by = (up or 0) - Lower(game.frame, left, bottom, right, top)
+	bottom, top = bottom + by, top + by
+	return { size = Exact(size), spacing = Exact(gap or 0), left = left, bottom = bottom, stacked = up ~= nil,
 		point = Pin(Anchor(game.frame), left, bottom, right - left, top - bottom) }
 end
 
@@ -197,6 +221,7 @@ function Import.Read(id)
 	if place then
 		local p = place.point
 		read.size, read.spacing, read.point = place.size, place.spacing, { p[1], p[2], p[3], p[4] }
+		read.stacked = place.stacked and 1 or false
 	end
 	return read, shows == SHOW.InCombat, always and not place
 end
@@ -270,7 +295,7 @@ local function FromGame(id)
 	local read = Import.Read(id)
 	local at = seen[id]
 	if not (read and read.point and at) then return false end
-	local set, size, spacing, point = T.db.bars[id], read.size, read.spacing, read.point
+	local set, size, spacing, point, stacked = T.db.bars[id], read.size, read.spacing, read.point, read.stacked
 	local base = FOLLOWS[id] and Import.Read("bar1") and seen.bar1
 	if base then
 		local main = T.db.bars.bar1
@@ -282,13 +307,28 @@ local function FromGame(id)
 			local width, height = ns.Bar.Measure({ buttons = read.buttons, columns = read.columns, grow = read.grow, size = size,
 				spacing = spacing, padding = 0, stagger = 0 })
 			if left < 0 or bottom < 0 or left + width > UIParent:GetWidth() or bottom + height > UIParent:GetHeight() then return false end
-			point = Pin(point[2], left, bottom, width, height)
+			point, stacked = Pin(point[2], left, bottom, width, height), stacked and k
 		end
 	end
 	set.buttons, set.columns, set.grow, set.padding, set.stagger = read.buttons, read.columns, read.grow, 0, 0
-	set.size, set.spacing, set.point, set.unplaced = size, spacing, point, nil
+	set.size, set.spacing, set.point, set.stacked, set.unplaced = size, spacing, point, stacked, nil
 	Home(id)
 	return true
+end
+
+-- Raises the copied bars 2 and 3 by `by` UIParent units, for a reputation bar that came later. A bar you moved stays where
+-- you put it: only its default place goes up. set.stacked is 1, or the scale of a copy over a main bar of another size.
+-- false or nil: the bar wasn't in the game's stack. Not in combat.
+function Import.Raise(by)
+	for id in pairs(FOLLOWS) do
+		local set, at = T.db.bars[id], seen[id]
+		if set.stacked then
+			local p = set.point
+			set.point = { p[1], p[2], p[3], Exact(p[4] + by * set.stacked) }
+			Home(id)
+		end
+		if at and at.stacked then at.bottom, at.point[4] = at.bottom + by, Exact(at.point[4] + by) end
+	end
 end
 
 -- Places a bar that FromGame can't. It gets the main bar's button size and spacing. Bars 2 and 3 go above the rows over
@@ -394,6 +434,7 @@ end
 -- them off.
 function Import.Run(again)
 	local db, hidden = T.db, false
+	db.room = ns.Stack.Room()   -- before Import.Read, which uses it
 	for _, id in ipairs(ns.IDS) do
 		local read, fight, unread = Import.Read(id)
 		hidden = hidden or unread == true
@@ -486,14 +527,14 @@ function T:Snapshot()
 		local home = bar and bar.box.defaultPoint
 		if home then homes[id] = { point = { home[1], home[2], home[3], home[4] }, scale = bar.box.givenScale } end
 	end
-	return { on = db.on, imported = db.imported, unread = db.unread, bars = Shy.CopyTable(db.bars), rules = Rules(), homes = homes }
+	return { on = db.on, imported = db.imported, unread = db.unread, room = db.room, bars = Shy.CopyTable(db.bars), rules = Rules(), homes = homes }
 end
 
 function T:Restore(snap)
 	if not (snap and self.db) then return false end
 	return ns.Safe(Import, function()
 		local db = self.db
-		db.on, db.imported, db.unread = snap.on, snap.imported, snap.unread or false
+		db.on, db.imported, db.unread, db.room = snap.on, snap.imported, snap.unread or false, snap.room
 		-- Refill each table instead of replacing it, in case something still holds a reference.
 		for id, was in pairs(snap.bars) do
 			local set = db.bars[id]
@@ -516,6 +557,8 @@ function T:Restore(snap)
 		for _, id in ipairs(ns.IDS) do
 			local bar, home = ns.Bar.Get(id), snap.homes and snap.homes[id]
 			if bar and home then Shy.HUD.SetHome(bar.box, home.point, home.scale) end
+			-- Told raised it since.
+			if db.room ~= snap.room and db.bars[id].stacked then Home(id) end
 		end
 	end)
 end

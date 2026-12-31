@@ -93,6 +93,7 @@ local function Pictures(key, limit)
 	end
 	return out
 end
+V.Pictures = Pictures
 
 -- The drawing
 
@@ -150,7 +151,7 @@ function V.DrawOn(S, c, now)
 		if rib and flap then t.Art(flap, UI.RIB, Theme.skin.metal, 1, 2, rib[1], rib[2], rib[3], rib[4], nil, true) end
 	end
 	-- A bare plan only needs the box if something is still in it.
-	if not c.bare or buffsUp or c.rects.blades or flapUp then Housing("box", box) end
+	if ns.T.db.cockpitPlate and (not c.bare or buffsUp or c.rects.blades or flapUp) then Housing("box", box) end
 
 	-- The health and power bars, in one frame. The hand row joins it when c.castIn is "block".
 	local d = c.rects.display
@@ -171,7 +172,7 @@ function V.DrawOn(S, c, now)
 			return
 		end
 		local spell = V.ClassPictures("gems", 1)[1] or V.ClassPictures("utility", 1)[1]
-		Icon(f, { spell }, 1, c.castLeft - c.castGap - c.castSide, y, c.castSide)
+		Icon(f, { spell }, 1, c.castLeft - c.castGap - c.castSide, y - (c.castSide - c.castHeight) / 2, c.castSide)
 		t.Flat(f, Theme.skin.metal, 0.85, 2, c.castLeft - c.castGap, y, c.castLeft, y + c.castHeight)
 		t.Bar(f, ACCENT, 1, c.castLeft, y, c.castLeft + c.castWidth, y + c.castHeight, CAST_SHARE)
 	end
@@ -206,7 +207,7 @@ function V.DrawOn(S, c, now)
 		CastRow(own)
 	end
 
-	-- Utility cooldowns and stances share the bottom row.
+	-- Utility cooldowns and stances share the bottom row, unless the cooldown rows are swapped (c.swapped).
 	if present.tiles then
 		local under = c.rects.tiles
 		local foot = Socket("tiles", under)
@@ -220,11 +221,11 @@ function V.DrawOn(S, c, now)
 		if present.utility and utility[3] - utility[1] > size / 2 then
 			local n = max(1, floor((utility[3] - utility[1] + m.tileGap) / step + 0.5))
 			local pictures = Pictures("utility", n)
-			for i = 1, n do Icon(foot, pictures, i, utility[1] + (i - 1) * step, c.row, size) end
+			for i = 1, n do Icon(foot, pictures, i, utility[1] + (i - 1) * step, c.swapped and c.utilityRow or c.row, size) end
 		end
 	end
-	-- A bare plan puts the stances on the action bars instead (Bare.Lip in Layout.lua). Not part of the returned rect.
-	local onBlock = c.bare and c.rects.stances
+	-- The stances can be off the plate (Bare.Lip and Bare.Set in Layout.lua). Not part of the returned rect.
+	local onBlock = c.stancesOff and c.rects.stances
 	if onBlock then
 		local f = t.Piece("stances", 5)
 		t.Put(f, onBlock[1], onBlock[2], onBlock[3], onBlock[4])

@@ -2,6 +2,9 @@
 --
 -- UI.CastCoat, for a cast that can be interrupted: a gloss over the fill and a metal rim around the bar and its icon.
 --   local coat = UI.CastCoat(bar)     creates the frame, one frame level above `bar`
+--   UI.CastCoat(bar, true)            for a bar that's framed by the theme's art: the metal rim is hidden until
+--                                     coat:Paint gets a line. The fill is darkened toward its start, so a name on it is
+--                                     readable without a heavy outline, and gets the look's material (UI.CastArt)
 --   coat:Lay(k, icon, per)            sets sizes and anchors. k: scale, the bar's height / GUARD.TALL. icon: the region
 --                                     to put a rim around, or false for none. per: screen pixels per unit, to round the
 --                                     icon's rim to whole pixels. nil: not rounded
@@ -27,6 +30,7 @@
 --   UI.CastRimRound(slices, region, k)   anchors three slices of CastRim around a region. k: as for the coat
 --   UI.CastColors() -> colors, stamp  the theme's colors: colors.stone, fire, rim and setting. stamp increases each time
 --                                     they change
+--   UI.CastArt() -> { file, color, dark, alpha, hard } or nil   the look's `castArt` (UI.LookKind)
 --   UI.CastStop() -> { fill, line }   colors for a cast you can interrupt: the bar's fill, and `line` for coat:Paint
 
 local ADDON, ns = ...
@@ -44,10 +48,11 @@ local MEDIA = Shy.MEDIA
 --   BACK, BODY, FIRE   how bright the stone's color is on the empty bar, the full bar and the shield's inner light
 --   SATURATE    the stone's saturation, as a multiple of the accent's
 --   NEAR        an accent this close to the metal (0 to 1 a channel) gets a lighter stone and darker metal
+--   DEPTH, ART  for UI.CastCoat(bar, true): alpha of the shade at the fill's start, and of the look's material
 --   METAL       how bright the rim and the shield's setting are. METAL_NEAR: the same for an accent that is NEAR
 local GUARD = { TALL = 9, AT = 6.3, SHIELD = 22, CUT = 3, LAP = 0.5, RIM = { 12.67, 1.6, 1.63, 5.07 }, ENDS = 48 / 240,
 	PAST = 1.83, SHINE = 0.6, BACK = 0.05, BODY = 0.92, FIRE = 0.45, SATURATE = 1.35, NEAR = 0.24,
-	METAL = { rim = 0.92, setting = 1 }, METAL_NEAR = { rim = 0.80, setting = 0.88 } }
+	METAL = { rim = 0.92, setting = 1 }, METAL_NEAR = { rim = 0.80, setting = 0.88 }, DEPTH = 0.38, ART = 0.5 }
 UI.GUARD = GUARD
 
 -- Worked out again after a theme change. `stamp` goes up each time.
@@ -129,6 +134,41 @@ local function Tint(slices, color, alpha)
 	for _, piece in ipairs(slices) do piece:SetVertexColor(color[1], color[2], color[3], alpha or 1) end
 end
 
+function UI.CastArt()
+	local art = UI.LookSays("castArt")
+	if type(art) == "function" then art = art() end
+	return art or nil
+end
+
+-- Lays the look's material over the fill. The texture repeats every 256 units from the fill's left edge, so it's
+-- uncovered as the fill grows and isn't stretched. The region's scale of 0.5 gives it two texels a unit.
+local function LayArt(coat)
+	local art, t = UI.CastArt(), coat.art
+	if not art then
+		if t then t:Hide() end
+		return
+	end
+	if not t then
+		t = coat:CreateTexture(nil, "ARTWORK", nil, -1)
+		coat.art = t
+		t:SetScale(0.5)
+		if coat.fill then t:SetAllPoints(coat.fill) end
+	end
+	UI.Mipped(t, MEDIA .. "CastArt" .. art.file, "REPEAT", "CLAMP")
+	t:SetHorizTile(true)
+	t:SetBlendMode(art.dark and "BLEND" or "ADD")
+	local light = Theme.light
+	if art.dark then
+		t:SetVertexColor(0, 0, 0)
+	elseif art.color then
+		t:SetVertexColor(1, 1, 1)
+	else
+		t:SetVertexColor(light[1], light[2], light[3])
+	end
+	t:SetAlpha(art.alpha or GUARD.ART)
+	t:Show()
+end
+
 local Coat = {}
 function Coat:Lay(k, icon, per)
 	-- A status bar can get a new fill texture with the theme.
@@ -136,6 +176,8 @@ function Coat:Lay(k, icon, per)
 	if fill ~= self.fill then
 		self.fill = fill
 		self.gloss:SetAllPoints(fill)
+		if self.depth then self.depth:SetAllPoints(fill) end
+		if self.art then self.art:SetAllPoints(fill) end
 	end
 	if self.k ~= k then
 		self.k = k
@@ -156,9 +198,15 @@ function Coat:Paint(line)
 	line = line or c.rim
 	if self.stamp == now and self.line == line then return end
 	Tint(self.rim, line)
-	if self.stamp ~= now then self.ring:SetVertexColor(c.rim[1], c.rim[2], c.rim[3]) end
+	if self.stamp ~= now then
+		self.ring:SetVertexColor(c.rim[1], c.rim[2], c.rim[3])
+		if self.depth then LayArt(self) end
+	end
 	self.stamp, self.line = now, line
 	local bright = line ~= c.rim
+	if self.depth then
+		for _, piece in ipairs(self.rim) do piece:SetShown(bright) end
+	end
 	if bright and not self.shine then
 		self.shine = UI.CastSlices(self, "CastRim", GUARD.ENDS, "OVERLAY", 2)
 		for _, piece in ipairs(self.shine) do piece:SetBlendMode("ADD") end
@@ -176,13 +224,18 @@ function Coat:Paint(line)
 	end
 end
 
-function UI.CastCoat(bar)
+function UI.CastCoat(bar, deep)
 	local coat = CreateFrame("Frame", nil, bar)
 	coat:SetAllPoints()
 	coat:SetFrameLevel(bar:GetFrameLevel() + 1)
 	coat.bar = bar
 	for name, fn in pairs(Coat) do coat[name] = fn end
 	coat.gloss = Piece(coat, "CastGloss", "ARTWORK", 1)
+	if deep then
+		coat.depth = coat:CreateTexture(nil, "ARTWORK", nil, 0)
+		coat.depth:SetTexture("Interface\\Buttons\\WHITE8X8")
+		Shy.Gradient(coat.depth, "HORIZONTAL", 0, 0, 0, GUARD.DEPTH, 0, 0, 0, 0)
+	end
 	coat.rim = UI.CastSlices(coat, "CastRim", GUARD.ENDS, "OVERLAY", 1)
 	coat.ring = Piece(coat, "CastIconRim", "OVERLAY", 3)
 	return coat

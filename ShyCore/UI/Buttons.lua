@@ -180,6 +180,12 @@ local function ButtonSetUsable(self, on, why)
 	if was ~= on then P.KeyLook(self, true) end
 end
 
+-- Gives another button of the kit, like one from UI.GlyphButton, the SetUsable and IsUsable of UI.Button.
+function UI.Usable(b)
+	b.IsUsable, b.SetUsable, b.shyFades = ButtonIsUsable, ButtonSetUsable, true
+	return b
+end
+
 -- A plain text button. Adds:
 --   b:SetUsable(on, why)   dims it and ignores clicks. `why` shows as its tooltip while dimmed.
 --   b:IsUsable()
@@ -418,7 +424,7 @@ local SLIDER = {
 	knobArt = 26,    -- its texture, shadow included
 	dot = 8,         -- the dot on the knob
 	halo = 44,       -- the glow around it
-	fillMask = 512,  -- the width of the mask that rounds the fill's left end
+	fillMask = 512,  -- the width of the mask that rounds the fill's left end, at least. It hides what it doesn't cover
 	says = 52,       -- a bare slider's value column, at least
 	gap = 10,        -- between that value and the groove
 	text = UI.TYPE.label,
@@ -543,7 +549,7 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 	Theme.Tint(fill, Theme.Accent, 1)
 	local round = clip:CreateMaskTexture()
 	UI.Mipped(round, Shy.MEDIA .. "SliderMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-	round:SetSize(SLIDER.fillMask, SLIDER.fillH)
+	round:SetSize(max(SLIDER.fillMask, width - 2 * inset), SLIDER.fillH)
 	round:SetPoint("LEFT", fill, "LEFT")
 	fill:AddMaskTexture(round)
 

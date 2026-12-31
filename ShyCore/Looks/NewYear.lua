@@ -80,6 +80,7 @@ UI.HolidayLook({
 		{ key = "confetti", label = "Confetti", kind = "switch", default = true, desc = "Confetti falling behind your pieces." },
 	} end,
 	bar = "gem",
+	castArt = { file = "Glitter", alpha = 0.6 },
 	slot = "gilt",
 	gilt = 0,   -- the slot's gold isn't tinted in your color
 	ground = "galaxy",

@@ -18,7 +18,7 @@ local Made, Owns, Press = ns.Made, ns.Owns, ns.Press
 local Put, Remove, Restore = ns.Put, ns.Remove, ns.Restore
 local Seat, Several, Solid = ns.Seat, ns.Several, ns.Solid
 local Spots, Theirs, watched = ns.Spots, ns.Theirs, ns.watched
-local Keep, Mend, Owned = ns.Keep, ns.Mend, ns.Owned
+local Housed, Keep, Mend, Owned = ns.Housed, ns.Keep, ns.Mend, ns.Owned
 
 local SURFACE = ns.SURFACE
 
@@ -43,6 +43,75 @@ end
 local function Rehomed(held, before, S)
 	for home in pairs(before.homes) do
 		if S.Owns(home) and Holds(home, held) then return true end
+	end
+	return false
+end
+
+-- Finds what the player moved on from the free button the setup gave it. before.homes then has the new button instead,
+-- and so has the fourth value in before.slots. Call it before a job takes or leaves a button.
+local function Follow(before, S)
+	local loose = {}         -- home -> the slot its thing came from, if that thing isn't on the home any more
+	for home, from in pairs(before.homes) do
+		local held = before.slots[from]
+		if S.Owns(home) and held and not held[3] and not Holds(home, held) then loose[home] = from end
+	end
+	if next(loose) == nil then return end
+	local book = S.Book(before)
+	local ours = {}          -- slot -> the jobs that were put there, or that the player moved there
+	for _, slots in ipairs({ book.placed, book.pinned }) do
+		for name, at in pairs(slots) do
+			for _, slot in ipairs(at) do
+				ours[slot] = ours[slot] or {}
+				table.insert(ours[slot], name)
+			end
+		end
+	end
+	local range = S.Range()
+	for n = 1, range and #range or MULTIBAR_7_ACTIONBAR_PAGE * NUM_ACTIONBAR_BUTTONS do
+		local slot = range and range[n] or n
+		local kind, id = GetActionInfo(slot)
+		local saved = before.slots[slot]
+		-- Not the original of this slot, and not another thing that was moved here.
+		local free = kind ~= nil and not (saved and Holds(slot, saved)) and (before.homes[slot] == nil or loose[slot] ~= nil)
+		for _, name in ipairs(free and ours[slot] or EMPTY) do
+			if Owns(name, before, kind, id) then free = false end
+		end
+		for home, from in pairs(free and loose or EMPTY) do
+			local held = before.slots[from]
+			if Holds(slot, held) then
+				if before.homes[home] == from then before.homes[home] = nil end
+				before.homes[slot], held[4] = from, slot
+				loose[home] = nil
+				break
+			end
+		end
+	end
+end
+
+-- The slots of bars 2 to 5.
+local SHOWN = {}
+for _, page in ipairs({ BOTTOMLEFT_ACTIONBAR_PAGE, BOTTOMRIGHT_ACTIONBAR_PAGE, RIGHT_ACTIONBAR_PAGE, LEFT_ACTIONBAR_PAGE }) do
+	for n = 1, NUM_ACTIONBAR_BUTTONS do SHOWN[#SHOWN + 1] = (page - 1) * NUM_ACTIONBAR_BUTTONS + n end
+end
+
+-- Saves `held`, which is about to be removed from `slot`, though before.slots has something else for that slot. It's
+-- saved for the first of `homes` with nothing saved, and Revert puts it there. Returns false if there's none.
+local function Refile(held, slot, before, homes)
+	local kind, id = held[1], held[2]
+	for _, home in ipairs(homes) do
+		if before.slots[home] == nil then
+			before.slots[home] = { kind, id, true, slot }
+			return true
+		end
+	end
+	return false
+end
+
+-- Whether any of a surface's buttons has `held`.
+local function OnBars(held, S)
+	local range = S.Range()
+	for n = 1, range and #range or MULTIBAR_7_ACTIONBAR_PAGE * NUM_ACTIONBAR_BUTTONS do
+		if Holds(range and range[n] or n, held) then return true end
 	end
 	return false
 end
@@ -76,6 +145,18 @@ local function Pass(S, jobs, opts, ctx)
 		if name ~= "barsWere" and not wanted[name] then Drop(name) end
 	end
 	S.Moved(made, before, opts)
+	Follow(before, S)
+	-- done and used: spells and kinds of item that an earlier update removed. If the player puts one back on a bar, it
+	-- stays. Before any button changes, because what this update removes doesn't count.
+	local done, used = {}, {}
+	for slot, was in pairs(before.slots) do
+		if was and was[3] == true and S.Owns(slot) then
+			local name = was[1] == "spell" and C_Spell.GetSpellName(was[2])
+			local kind = was[1] == "item" and Kind(was[2])
+			if name then done[name] = true end
+			if kind then used[kind] = true end
+		end
+	end
 	-- "force": put every job the player moved back on its default button.
 	if Keys.forced then
 		for name, slots in pairs(pinned) do
@@ -111,7 +192,7 @@ local function Pass(S, jobs, opts, ctx)
 			if job.key then
 				jobs[#jobs + 1] = job
 			elseif Keys.Ever(job, opts, build) then
-				result.left[#result.left + 1] = { job, S.binds and "spots" or "padspots" }
+				if not job.settled then result.left[#result.left + 1] = { job, S.binds and "spots" or "padspots" } end
 				if made[job.name] then Drop(job.name) end
 			end
 		end
@@ -124,6 +205,21 @@ local function Pass(S, jobs, opts, ctx)
 	end
 	local best, known = ctx.best, ctx.known
 	local seats, waits = Seat(jobs, opts, made, best, learns, known, pinned, before.last, not S.binds and S or nil)
+	-- An item you ran out of keeps its key only while its button still has it. The item can't be put on a button again
+	-- until you carry one, so without the button the job waits like one you never had.
+	for _, job in ipairs(jobs) do
+		if job.item and seats[job] and not pinned[job.name] then
+			local command = S.Pressing(job.key, opts) or ""
+			local slots = command ~= "" and S.Slots(command, opts) or EMPTY
+			local has = false
+			for _, kind in ipairs(job.supply or EMPTY) do has = has or best[kind] ~= nil end
+			for _, slot in ipairs(slots) do has = has or Owns(job.name, before, GetActionInfo(slot)) end
+			if not has then
+				seats[job] = nil
+				waits[#waits + 1] = job
+			end
+		end
+	end
 	for _, job in ipairs(waits) do
 		result.waiting = result.waiting + 1
 		result.waits[#result.waits + 1] = job.name
@@ -216,14 +312,42 @@ local function Pass(S, jobs, opts, ctx)
 			for _, kind in ipairs(job.supply) do carried[kind] = true end
 		end
 	end
-	-- Whether one of the new keys does the same as something of the player's.
+	-- moved: spells and kinds of item on jobs the player moved. A key still does those.
+	-- elsewhere: the ones of them that are on a button. The others are off the bars, because the player took the job away.
+	local moved, elsewhere = {}, {}
+	for job in pairs(seats) do
+		local at = pinned[job.name]
+		if at then
+			for _, name in ipairs(learns and Does(job, known, nil, true) or EMPTY) do
+				moved[name], elsewhere[name] = true, elsewhere[name] or #at > 0
+			end
+			for _, kind in ipairs(job.supply or EMPTY) do
+				moved[kind], elsewhere[kind] = true, elsewhere[kind] or #at > 0
+			end
+		end
+	end
+	-- Older versions left the player's buttons alone when only a moved job did the same. The ones a character has at the
+	-- first update after that stay: their spells and kinds of item are saved in book.stays.
+	if not book.stays then
+		book.stays = {}
+		local range = S.Range()
+		for n = 1, range and #range or MULTIBAR_7_ACTIONBAR_PAGE * NUM_ACTIONBAR_BUTTONS do
+			local slot = range and range[n] or n
+			local kind, id = GetActionInfo(slot)
+			local what = not held[slot] and (kind == "spell" and C_Spell.GetSpellName(id) or kind == "item" and Kind(id))
+			if what and elsewhere[what] then book.stays[what] = true end
+		end
+	end
+	for what in pairs(book.stays) do elsewhere[what] = nil end
+	-- Whether one of the new keys, or a job the player moved to another button, does the same as something of the player's.
+	-- A job that's off the bars doesn't count: the player's button is then the only one with that spell or item.
 	local function Covered(held)
 		if held[1] == "spell" then
 			local name = C_Spell.GetSpellName(held[2])
-			return name ~= nil and tidy[name] == true
+			return name ~= nil and (tidy[name] or elsewhere[name]) == true
 		elseif held[1] == "item" then
 			local sort = Kind(held[2])
-			return sort ~= nil and carried[sort] == true
+			return sort ~= nil and (carried[sort] or elsewhere[sort]) == true
 		end
 		return false
 	end
@@ -280,26 +404,16 @@ local function Pass(S, jobs, opts, ctx)
 			end
 		end
 	end
-	-- Remove the player's buttons that do the same as a key now, on every bar. They're saved with held[3] = true and
-	-- come back with Revert.
-	-- done and used: spells and kinds of item that were removed before. If the player puts one back on a bar, it stays.
-	local done = {}
-	for slot, was in pairs(before.slots) do
-		local name = was and was[3] == true and was[1] == "spell" and S.Owns(slot) and C_Spell.GetSpellName(was[2])
-		if name then done[name] = true end
-	end
-	local used = {}
-	for slot, was in pairs(before.slots) do
-		local kind = was and was[3] == true and was[1] == "item" and S.Owns(slot) and Kind(was[2])
-		if kind then used[kind] = true end
-	end
+	-- Remove the player's buttons that do the same as a key or a job the player moved, on every bar. They're saved with
+	-- held[3] = true and come back with Revert.
 	local range = S.Range()
 	for n = 1, range and #range or MULTIBAR_7_ACTIONBAR_PAGE * NUM_ACTIONBAR_BUTTONS do
 		local slot = range and range[n] or n
 		local kind, id = GetActionInfo(slot)
-		local name = not wants[slot] and kind == "spell" and C_Spell.GetSpellName(id)
+		-- The button of a job the player moved isn't a copy of what the job does. It stays.
+		local name = not wants[slot] and not held[slot] and kind == "spell" and C_Spell.GetSpellName(id)
 		local sort = not wants[slot] and not keep[slot] and kind == "item" and Kind(id)
-		if (name and tidy[name] and not done[name]) or (sort and carried[sort] and not used[sort]) then
+		if (name and (tidy[name] or elsewhere[name]) and not done[name]) or (sort and (carried[sort] or elsewhere[sort]) and not used[sort]) then
 			local from = before.homes[slot]
 			local first = from and before.slots[from]
 			local was = before.slots[slot]
@@ -312,6 +426,9 @@ local function Pass(S, jobs, opts, ctx)
 				before.slots[slot] = { kind, id, true }
 			elseif Holds(slot, was) then
 				was[3] = true
+			elseif was[3] or Housed(slot, before, was) then
+				-- What's saved for this slot was removed, or it's on another button.
+				saved = Refile({ kind, id }, slot, before, S.Homes(jobs, opts, wants, keep))
 			else
 				saved = false   -- something else is saved for this slot, so this couldn't come back
 			end
@@ -322,33 +439,56 @@ local function Pass(S, jobs, opts, ctx)
 			end
 		end
 	end
-	-- Put a removed button back if no key does the same any more. It goes to its old slot, or to a free one if that
-	-- slot waits for a job.
-	local moved = {}         -- spells and kinds of item on jobs the player moved. A key still does those.
-	for job in pairs(seats) do
-		if pinned[job.name] then
-			for _, name in ipairs(learns and Does(job, known, nil, true) or EMPTY) do moved[name] = true end
-			for _, kind in ipairs(job.supply or EMPTY) do moved[kind] = true end
+	-- The next free button for something of the player's, or nil. One that got something since the list was made is
+	-- skipped, because placing on it would remove what's there.
+	local homes
+	local function Free()
+		homes = homes or S.Homes(jobs, opts, wants, keep)
+		local home
+		repeat home = table.remove(homes, 1) until home == nil or not GetActionInfo(home)
+		if home then return home end
+		-- None is left. Clear one whose thing can go back to its old slot, because the job there is gone.
+		for at, from in pairs(before.homes) do
+			local held = before.slots[from]
+			if S.Owns(at) and held and held[4] ~= at and Holds(at, held) and not wants[at] and not wants[from] and not keep[from]
+				and not GetActionInfo(from) and Restore(from, held) then
+				PickupAction(at)
+				ClearCursor()
+				before.homes[at], before.slots[from] = nil, nil
+				return at
+			end
 		end
 	end
-	local homes
+	-- Put a removed button back if no key does the same any more. It goes to the button the player moved it to, else to
+	-- its old slot, or to a free one if that slot has or waits for something else.
 	for slot, was in pairs(before.slots) do
-		if was and was[3] and S.Owns(slot) and not wants[slot] and not GetActionInfo(slot) then
+		if was and was[3] and S.Owns(slot) then
 			local name = learns and was[1] == "spell" and C_Spell.GetSpellName(was[2])
 			local sort = was[1] == "item" and Kind(was[2])
-			if (name and not tidy[name] and not moved[name]) or (sort and not carried[sort] and not moved[sort]) then
-				if not reserved[slot] then
+			local other = was[3] == true and was[1] ~= "spell" and not sort   -- no key does the same as this. It had no free button.
+			local back = was[3] == true and was[4] or nil
+			-- Not if the player has put it on another button since.
+			if back and (reserved[back] or wants[back] or keep[back] or GetActionInfo(back) or OnBars(was, S)) then back = nil end
+			local empty = not wants[slot] and not GetActionInfo(slot)
+			if (name and not tidy[name] and not moved[name]) or (sort and not carried[sort] and not moved[sort]) or other then
+				if not back and empty and not reserved[slot] then
 					if Restore(slot, was) then
 						before.slots[slot] = nil
 						result.untidied = (result.untidied or 0) + 1
 					end
-				elseif was[3] ~= "copy" then
-					homes = homes or S.Homes(jobs, opts, wants, keep)
-					local home = table.remove(homes, 1)
+				elseif was[3] ~= "copy" and (back or empty or not OnBars(was, S)) then
+					-- With no other button free, it goes to its old slot, though that waits for a job.
+					local home = back or Free() or empty and slot
 					if home and Restore(home, was) then
-						was[3] = nil
-						before.homes[home] = slot
+						if home == slot then
+							before.slots[slot] = nil
+						else
+							was[3] = nil
+							before.homes[home] = slot
+						end
 						result.untidied = (result.untidied or 0) + 1
+					elseif not home and not OnBars(was, S) then
+						result.homeless = result.homeless + 1   -- the next update tries again
 					end
 				end
 			end
@@ -358,16 +498,9 @@ local function Pass(S, jobs, opts, ctx)
 	-- stance or form pages goes on one button.
 	for _, entry in ipairs(taken) do
 		local was = entry.held
-		local covered
-		if was[1] == "spell" then
-			local name = C_Spell.GetSpellName(was[2])
-			covered = name ~= nil and tidy[name] == true
-		elseif was[1] == "item" then
-			local sort = Kind(was[2])
-			covered = sort ~= nil and carried[sort] == true
-		end
+		local covered = Covered(was)
 		local first = entry.origin
-		if covered and first then
+		if covered and entry.later ~= true then
 			was[3] = true
 		elseif first and not reserved[first] and not wants[first] and not keep[first] and not GetActionInfo(first) then
 			-- The slot it came from originally is free again.
@@ -375,13 +508,17 @@ local function Pass(S, jobs, opts, ctx)
 		elseif not covered and entry.later ~= true and Rehomed(was, before, S) then
 			was[3] = "copy"
 		elseif not covered then
-			homes = homes or S.Homes(jobs, opts, wants, keep)
-			local home = table.remove(homes, 1)
+			local home = Free()
 			if home and Restore(home, was) then
 				-- Something the player added later stays on its new button for good. The rest goes back with Revert.
 				if not entry.later then before.homes[home] = entry.origin or entry.slot end
 				result.rehomed[#result.rehomed + 1] = { held = was, from = entry.slot, to = home }
 			else
+				if entry.later then
+					Refile(was, entry.slot, before, S.Range() or SHOWN)
+				elseif not home and (learns or was[1] ~= "spell") then
+					was[3] = true   -- as if a key did the same, so that it comes back once a button is free
+				end
 				result.homeless = result.homeless + 1
 			end
 		end
@@ -642,6 +779,7 @@ function Keys.Revert(addon, surface)
 		end
 	end
 	local result = { put = 0, lost = 0 }
+	local late = {}          -- slots that have something else now, with a button the player moved after the setup saved
 	for slot, held in pairs(before.slots) do
 		-- Not if the player has put something else there since.
 		if Mine(slot) and held and (ours[slot] or not GetActionInfo(slot)) then
@@ -649,6 +787,22 @@ function Keys.Revert(addon, surface)
 				result.put = result.put + 1
 			else
 				result.lost = result.lost + 1
+			end
+		elseif Mine(slot) and held and held[4] and not Holds(slot, held) then
+			late[#late + 1] = slot
+		end
+	end
+	-- Those go where the player had them, or to a free button. Last, when every other button is back.
+	for _, slot in ipairs(late) do
+		local held = before.slots[slot]
+		for _, S in ipairs(back) do
+			if S.Owns(slot) and not OnBars(held, S) then
+				local home = not GetActionInfo(held[4]) and held[4] or S.Homes(EMPTY, EMPTY, EMPTY, EMPTY)[1]
+				-- Bars 2 to 5 are full, so it goes to bar 1.
+				for n = 1, home == nil and S.binds and NUM_ACTIONBAR_BUTTONS or 0 do
+					if not home and not GetActionInfo(n) then home = n end
+				end
+				if home and Restore(home, held) then result.put = result.put + 1 end
 			end
 		end
 	end

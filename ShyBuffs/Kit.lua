@@ -460,28 +460,52 @@ K.Kind = Kind
 
 -- An icon's built-in tooltip is a forbidden frame: lines can't be added to it and it can't be hooked. Out of combat,
 -- Caster.lua shows GameTooltip instead and the built-in one is left unanchored, so it never draws.
--- In combat its anchor is restored (K.Tips).
+-- In combat its anchor is restored (K.Tips). A container whose icons Caster.lua can't read keeps the built-in tooltip
+-- out of combat too (K.Native).
+local plans = {}       -- container -> its plan, described above K.Plans
 local tips = {}        -- button -> its built-in tooltip's anchor point
+local homes = {}       -- button -> its container, for the buttons of aura groups and weapon enchants
 local owning = false   -- whether GameTooltip is used, so the built-in tooltips have no anchor
 local whole = true     -- whether every icon gave up its anchor last time (none refused)
 
+-- The anchor point a button's built-in tooltip should have now.
+local function TipAnchor(button)
+	local home = homes[button]
+	if owning and not (home and plans[home].native) then return "ANCHOR_NONE" end
+	return tips[button]
+end
+
 function K.Tip(button, anchor)
 	tips[button] = anchor
-	button:SetTooltipAnchorPoint(owning and "ANCHOR_NONE" or anchor)
+	button:SetTooltipAnchorPoint(TipAnchor(button))
 end
 
 -- Turns the icons' built-in tooltip off (true) or on (false). Returns how many icons couldn't be changed.
 function K.Tips(own)
 	owning = own and true or false
 	local refused = 0
-	for button, anchor in pairs(tips) do
+	for button in pairs(tips) do
 		-- The game's buttons are locked while auras are secret, so don't even ask then.
-		if Shy.Sealed(button) or not pcall(button.SetTooltipAnchorPoint, button, owning and "ANCHOR_NONE" or anchor) then
+		if Shy.Sealed(button) or not pcall(button.SetTooltipAnchorPoint, button, TipAnchor(button)) then
 			refused = refused + 1
 		end
 	end
 	whole = refused == 0
 	return refused
+end
+
+-- Sets whether a container's icons keep their built-in tooltip while GameTooltip replaces the others'. Only out of
+-- combat. Returns true if that changed.
+function K.Native(c, native)
+	local plan = plans[c]
+	if (plan.native or false) == native then return false end
+	plan.native = native
+	for button, home in pairs(homes) do
+		if home == c and tips[button] and not Shy.Sealed(button) then
+			pcall(button.SetTooltipAnchorPoint, button, TipAnchor(button))
+		end
+	end
+	return true
 end
 
 function K.Owning()
@@ -491,7 +515,11 @@ end
 -- Whether every icon's built-in tooltip is off, so GameTooltip can replace it. `whole` is false when an icon refused,
 -- and K.leaky is true when one kept the mouse instead of letting it through.
 function K.Hidden()
-	return owning and whole and not K.leaky
+	if not owning or not whole or K.leaky then return false end
+	for _, plan in pairs(plans) do
+		if plan.on and plan.native then return false end
+	end
+	return true
 end
 
 local hits = setmetatable({}, { __mode = "k" })   -- a group's options -> { width, height } of its hover area
@@ -863,9 +891,8 @@ end
 -- them by rules, so Caster.lua works both out from these:
 --   plan = { parent, flow, at = { frame, corner, x, y }, scale, unit, on,
 --            groups = { { key, filter, options, filters, hit, on }, ... },
---            coating = { order = { slot, ... }, on = { [slot] = bool }, hit, layout }, made }
--- `made` counts changes to a plan's icons, so a cached read stays valid until it changes.
-local plans = {}
+--            coating = { order = { slot, ... }, on = { [slot] = bool }, hit, layout }, made, native }
+-- `made` counts changes to a plan's icons, so a cached read stays valid until it changes. `native`: see K.Native.
 local function Remade(c)
 	local plan = plans[c]
 	plan.made = plan.made + 1
@@ -888,6 +915,14 @@ local function Handed(make)
 	end
 	handed[make], handed[wrapped] = wrapped, wrapped
 	return wrapped
+end
+
+-- Wraps a recipe so that every button it gets is listed as one of `c`'s. The game makes more buttons when it needs them.
+local function Housed(c, make)
+	return function(button)
+		homes[button] = c
+		return make(button)
+	end
 end
 
 -- A new container, hidden and off until K.Watch gives it a unit.
@@ -946,8 +981,11 @@ end
 
 -- `options`: Kit.Group's or Kit.BarGroup's.
 function K.AddGroup(c, key, filter, options)
-	options.initializeFrame = Handed(options.initializeFrame)
+	-- The game copies the options, so they get the shared recipe back for the next container that uses them.
+	local make = Handed(options.initializeFrame)
+	options.initializeFrame = Housed(c, make)
 	c:AddAuraGroup(key, filter, options)
+	options.initializeFrame = make
 	table.insert(plans[c].groups, { key = key, filter = filter, options = options, filters = options.candidateFilters,
 		hit = hits[options], on = true })
 	Remade(c)
@@ -993,7 +1031,7 @@ end
 
 -- A weapon enchant. `maker`: Kit.Maker's or Kit.BarMaker's function. `hit`: { width, height } of its button.
 function K.AddCoating(c, slot, maker, hit)
-	c:AddItemEnchantment(slot, { initializeFrame = Handed(maker) })
+	c:AddItemEnchantment(slot, { initializeFrame = Housed(c, Handed(maker)) })
 	local coating = plans[c].coating
 	table.insert(coating.order, slot)
 	coating.on[slot], coating.hit = true, hit

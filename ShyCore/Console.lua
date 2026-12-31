@@ -18,6 +18,11 @@
 -- ShyDock's, not one of the game's.
 --   Active()               true while our layout is in use
 --   Layout()               { style, size, grow, design } of our layout, or nil
+--   Fixed()                true if a bar turned on or off moves nothing else. False on the old rules and for places that an
+--                          earlier version saved, until a layout is picked
+--   NewPlaces()            true if this character picked a layout, or was new to ShyDock, after version 6.3.0. False for the
+--                          others: what they had on the screen stays where it was. On the game's layouts too. nil without
+--                          ShyDock
 --   GameLayout()           true on one of the game's presets (Modern, Classic), even with our cooldown manager
 --   LayoutFits(style) -> fits, why            whether a layout fits this screen
 --   LayoutName(style)      the name players see
@@ -41,6 +46,9 @@
 --   CockpitCast() -> side, gap                the spell icon's size and its gap to the cast bar, or nil if there's none
 --   BarsHousing() -> frame the frame around the tracked bars, or nil if you moved them out
 --   StripBays() -> rest, fight                the bay now and in combat, or nil while the cockpit is hidden
+--   PiecesOut() -> keys                       the pieces taken out of the cockpit, or nil if all are in it
+--   TakeOut(keys)                             takes out exactly these. Call it before HUD.PutPlaces: a piece in the cockpit
+--                          has no position
 --   CockpitWing(out, rider)                   grows the cockpit over the bay, or shrinks it. rider: a frame to fade in
 --   Exit() -> left, bottom, right, top        the slot over your character for the extra ability and the leave button,
 --                          or nil without our layout
@@ -97,11 +105,11 @@ end
 
 Shy.Console = Shy.Contract({
 	"Active", "Housing", "Roof", "WingEdges", "Seam", "Reach", "UnderSpan", "UnderNest", "UnderWidth", "UnderFitsGame",
-	"Cockpit", "CockpitHolds", "CockpitCast", "BarsHousing", "StripBays", "CockpitWing", "Exit",
+	"Cockpit", "CockpitHolds", "CockpitCast", "BarsHousing", "StripBays", "PiecesOut", "TakeOut", "CockpitWing", "Exit",
 	"MapLow", "MapMiddle", "MeterRows", "ChatHome", "Character", "UnitHomes", "GroupRoom", "BossRoom", "PartyRoom", "DeckHeader", "SideBars",
 	"Layout", "GameLayout", "PanelPlace", "LayoutFits", "LayoutName", "SetLayout", "LayoutBack",
-	"Plated", "Plate", "SwingOwned", "OwnSwing", "MeterPlaced", "PlaceMeter", "MeterHomed", "AddSwingModule",
+	"Fixed", "NewPlaces", "Plated", "Plate", "SwingOwned", "OwnSwing", "MeterPlaced", "PlaceMeter", "MeterHomed", "AddSwingModule",
 }, {
-	Active = false, GameLayout = false, CockpitHolds = false, MapLow = false, MapMiddle = false, UnderFitsGame = true,
+	Active = false, Fixed = false, GameLayout = false, CockpitHolds = false, MapLow = false, MapMiddle = false, UnderFitsGame = true,
 	Plated = false, SwingOwned = false, MeterPlaced = false, MeterHomed = false,
 })

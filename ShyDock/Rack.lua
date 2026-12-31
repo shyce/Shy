@@ -639,7 +639,8 @@ local function Flyouts()
 			Away(def)
 			if group then
 				-- Console.LONE: layouts where a side bar has nothing beside it to slide into.
-				local lone = R.plan and Console.LONE[R.plan.rack.by]
+				local rack = R.plan and R.plan.rack
+				local lone = rack and (Console.LONE[rack.by] or rack.lone and rack.lone[def.side])
 				racks[def.key].shyOff = lone or not (Shy.HUD.HostOf(box) or AtHome(def)) or nil
 				held[def.key][1] = SideBar(SIDE_BARS[def.side > 0 and 1 or 2])
 			end
